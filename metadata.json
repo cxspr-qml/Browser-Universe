@@ -1,6 +1,0 @@
-{
-  "name": "Aether Drift",
-  "description": "A 100% procedural 3D universe-exploring flight game with custom WebGL2 shaders, floating-origin physics, and a transparent glass cockpit.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

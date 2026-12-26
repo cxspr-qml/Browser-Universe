@@ -1,9 +1,24 @@
 import * as THREE from 'three';
-import type { ShipState, StarSystem, WarpSnapshot } from '../sim/types';
+import { AU_TO_U, CRUISE_MAX } from '../sim/constants';
+import type { ShipState, StarSystem, WarpSnapshot } from '../types/space';
 
 const WIDTH = 512;
 const HEIGHT = 256;
 const UPDATE_INTERVAL = 0.1;
+const LOG_MAX_SPEED = Math.log10(1 + CRUISE_MAX);
+const AU_DISPLAY_THRESHOLD = AU_TO_U * 0.1;
+
+function formatSpeed(speed: number): string {
+  return Math.round(Math.max(0, speed)).toLocaleString('en-US');
+}
+
+function formatDistance(dist: number): string {
+  if (dist >= AU_DISPLAY_THRESHOLD) {
+    const au = dist / AU_TO_U;
+    return `${au.toFixed(au >= 10 ? 1 : 2)} AU`;
+  }
+  return `${Math.round(Math.max(0, dist)).toLocaleString('en-US')} U`;
+}
 
 export class CockpitScreen {
   readonly canvas: HTMLCanvasElement;
@@ -68,7 +83,6 @@ export class CockpitScreen {
     ctx.lineTo(324, HEIGHT - 24);
     ctx.stroke();
 
-    // Top row: Engine / Warp state
     ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'left';
     if (isWarping) {
@@ -76,7 +90,7 @@ export class CockpitScreen {
       const label = warp.phase === 'spool'
         ? `WARP SPOOL · ${warp.targetGx}·${warp.targetGy}·${warp.targetGz}`
         : warp.phase === 'tunnel' ? 'HYPERSPACE TRANSIT' : 'ARRIVING · LOCKED';
-      ctx.fillText(label, 22, 42);
+      ctx.fillText(label, 22, 42, 286);
     } else {
       ctx.fillStyle = state.engineOn ? '#fbbf24' : '#7ea2bf';
       ctx.fillText(state.engineOn ? 'SUPERCRUISE ON' : 'ENGINE OFF', 22, 42);
@@ -101,54 +115,60 @@ export class CockpitScreen {
       ctx.fillText('CUSHION', 310, 41);
     }
 
-    // Hero speed readout (shows relative SOI speed when blended inside a planet frame)
+    // Hero speed readout sized dynamically so 5-6 digit speeds stay clear of the U/S label.
     const showSpd = state.activeFrame.blend > 0.2 ? state.relSpeed : state.speed;
+    const speedStr = isWarping ? '---' : formatSpeed(showSpd);
+    const speedFontPx = speedStr.length <= 4 ? 54 : speedStr.length <= 5 ? 46 : speedStr.length <= 6 ? 40 : 35;
     ctx.textAlign = 'left';
-    ctx.font = '700 60px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.font = `700 ${speedFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = isWarping ? '#a5f3fc' : '#f1f5f9';
-    ctx.fillText(isWarping ? '---' : String(Math.round(showSpd)).padStart(4, ' '), 20, 120);
+    ctx.fillText(speedStr, 20, 118, 174);
 
     ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillStyle = '#7dd3fc';
-    ctx.fillText('U/S', 186, 92);
+    ctx.fillText('U/S', 202, 92);
     ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
     ctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(state.activeFrame.blend > 0.2 ? 'SOI REL VEL' : 'VELOCITY', 186, 112);
+    ctx.fillText(state.activeFrame.blend > 0.2 ? 'SOI REL VEL' : 'VELOCITY', 202, 112);
 
-    // Adaptive Supercruise bar (0..3800 u/s)
-    const barX = 22; const barY = 134; const barW = 286; const barH = 10; const maxSpd = 3800;
+    // Logarithmic supercruise bar spanning 0..CRUISE_MAX (600,000 u/s)
+    const barX = 22;
+    const barY = 134;
+    const barW = 286;
+    const barH = 10;
     ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
     ctx.fillRect(barX, barY, barW, barH);
-    const ratio = isWarping ? warp.progress : Math.min(1, state.speed / maxSpd);
+    const speedNorm = Math.min(1, Math.log10(1 + Math.max(0, showSpd)) / LOG_MAX_SPEED);
+    const ratio = isWarping ? warp.progress : speedNorm;
     ctx.fillStyle = isWarping ? '#3ce3f0' : state.engineOn ? '#f59e0b' : '#38bdf8';
     ctx.fillRect(barX, barY, Math.round(barW * ratio), barH);
     if (!isWarping && state.engineOn) {
-      const tx = Math.round(barX + barW * Math.min(1, state.targetSpeed / maxSpd));
+      const targetNorm = Math.min(1, Math.log10(1 + Math.max(0, state.targetSpeed)) / LOG_MAX_SPEED);
+      const tx = Math.round(barX + barW * targetNorm);
       ctx.fillStyle = '#38bdf8';
       ctx.fillRect(tx - 1, barY - 2, 2, barH + 4);
     }
 
-    // Nearest body
     ctx.fillStyle = 'rgba(125, 211, 252, 0.72)';
     ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillText('NEAREST BODY', 22, 172);
     ctx.fillStyle = '#f8fafc';
     ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(state.nearestName.slice(0, 14), 22, 196);
+    ctx.fillText(state.nearestName.slice(0, 14), 22, 196, 170);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#38bdf8';
     ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`${Math.round(state.nearestSurfaceDist).toLocaleString()} M`, 308, 196);
+    ctx.fillText(formatDistance(state.nearestSurfaceDist), 308, 196, 114);
 
-    // Bottom-left: Galactic coords + procedural system name + archetype badge
     ctx.textAlign = 'left';
     ctx.fillStyle = '#3ce3f0';
     ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
     const sysLine = `${system.gx}·${system.gy}·${system.gz} · ${system.name} · ${system.badge}`;
     ctx.fillText(sysLine, 22, 232, 290);
 
-    // Right panel: Gravity well radar (<= 2.8 G)
-    const cx = 416; const cy = 122; const rad = 64;
+    const cx = 416;
+    const cy = 122;
+    const rad = 64;
     ctx.textAlign = 'center';
     ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillStyle = 'rgba(125, 211, 252, 0.78)';

@@ -166,23 +166,3 @@ export function createRearStickersTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-export function createRearStickersMesh(): {
-  mesh: THREE.Mesh;
-  geometry: THREE.PlaneGeometry;
-  material: THREE.MeshBasicMaterial;
-  texture: THREE.CanvasTexture;
-} {
-  const texture = createRearStickersTexture();
-  const geometry = new THREE.PlaneGeometry(1.75, 1.32);
-  const material = new THREE.MeshBasicMaterial({
-    map: texture,
-    transparent: true,
-    depthWrite: false,
-    toneMapped: false,
-    side: THREE.FrontSide,
-  });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.position.set(0, 0.18, 1.38);
-  mesh.rotation.y = Math.PI;
-  return { mesh, geometry, material, texture };
-}

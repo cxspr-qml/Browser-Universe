@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 
-const MAX_YAW = Math.PI; // ±180° full rear-glass view
-const MAX_PITCH = (75 * Math.PI) / 180; // ±75°
+const MAX_YAW = Math.PI;
+const MAX_PITCH = (75 * Math.PI) / 180;
 const TOUCH_SENS = 0.0065;
 const MOUSE_SENS = 0.0042;
 const DOUBLE_TAP_MS = 320;
+const TAP_MAX_DIST_SQ = 100;
 
 export class CockpitFreeLook {
   yaw = 0;
@@ -14,8 +15,11 @@ export class CockpitFreeLook {
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   private activePointerId: number | null = null;
+  private downX = 0;
+  private downY = 0;
   private lastX = 0;
   private lastY = 0;
+  private maxDragDistSq = 0;
   private lastTapTime = 0;
   private returningForward = false;
   private readonly element: HTMLElement;
@@ -23,16 +27,12 @@ export class CockpitFreeLook {
 
   private readonly onPointerDown = (e: PointerEvent): void => {
     if (this.activePointerId !== null || this.isControlPointer(e.pointerId)) return;
-    const now = performance.now();
-    if (now - this.lastTapTime < DOUBLE_TAP_MS) {
-      this.recenter();
-      this.lastTapTime = 0;
-      return;
-    }
-    this.lastTapTime = now;
     this.activePointerId = e.pointerId;
+    this.downX = e.clientX;
+    this.downY = e.clientY;
     this.lastX = e.clientX;
     this.lastY = e.clientY;
+    this.maxDragDistSq = 0;
     this.returningForward = false;
     this.element.setPointerCapture?.(e.pointerId);
   };
@@ -44,6 +44,11 @@ export class CockpitFreeLook {
     this.lastX = e.clientX;
     this.lastY = e.clientY;
 
+    const totalDx = e.clientX - this.downX;
+    const totalDy = e.clientY - this.downY;
+    const distSq = totalDx * totalDx + totalDy * totalDy;
+    if (distSq > this.maxDragDistSq) this.maxDragDistSq = distSq;
+
     const sens = e.pointerType === 'touch' ? TOUCH_SENS : MOUSE_SENS;
     this.yaw = Math.max(-MAX_YAW, Math.min(MAX_YAW, this.yaw - dx * sens));
     this.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, this.pitch - dy * sens));
@@ -52,6 +57,24 @@ export class CockpitFreeLook {
   private readonly onPointerEnd = (e: PointerEvent): void => {
     if (this.activePointerId !== e.pointerId) return;
     this.element.releasePointerCapture?.(e.pointerId);
+    this.activePointerId = null;
+
+    // Require tap travel below threshold so quick consecutive drags never trigger double-tap recenter.
+    if (e.type === 'pointerup' && this.maxDragDistSq <= TAP_MAX_DIST_SQ) {
+      const now = performance.now();
+      if (now - this.lastTapTime < DOUBLE_TAP_MS) {
+        this.recenter();
+        this.lastTapTime = 0;
+      } else {
+        this.lastTapTime = now;
+      }
+    } else if (this.maxDragDistSq > TAP_MAX_DIST_SQ) {
+      this.lastTapTime = 0;
+    }
+  };
+
+  private readonly onLostPointerCapture = (e: PointerEvent): void => {
+    if (this.activePointerId !== e.pointerId) return;
     this.activePointerId = null;
   };
 
@@ -62,10 +85,26 @@ export class CockpitFreeLook {
     element.addEventListener('pointermove', this.onPointerMove);
     element.addEventListener('pointerup', this.onPointerEnd);
     element.addEventListener('pointercancel', this.onPointerEnd);
+    element.addEventListener('lostpointercapture', this.onLostPointerCapture);
   }
 
   recenter(): void {
     this.returningForward = true;
+  }
+
+  resetOrientation(): void {
+    if (this.activePointerId !== null) {
+      this.element.releasePointerCapture?.(this.activePointerId);
+      this.activePointerId = null;
+    }
+    this.yaw = 0;
+    this.pitch = 0;
+    this.maxDragDistSq = 0;
+    this.lastTapTime = 0;
+    this.returningForward = false;
+    this.euler.set(0, 0, 0, 'YXZ');
+    this.targetQuat.identity();
+    this.quat.identity();
   }
 
   setLookAngles(yaw: number, pitch: number): void {
@@ -107,5 +146,6 @@ export class CockpitFreeLook {
     this.element.removeEventListener('pointermove', this.onPointerMove);
     this.element.removeEventListener('pointerup', this.onPointerEnd);
     this.element.removeEventListener('pointercancel', this.onPointerEnd);
+    this.element.removeEventListener('lostpointercapture', this.onLostPointerCapture);
   }
 }

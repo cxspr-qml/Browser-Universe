@@ -1,5 +1,6 @@
-export const HORIZON_D0 = 4000;
-export const HORIZON_L = 32000;
+import { HORIZON_D0, HORIZON_L } from '../sim/constants';
+
+export { HORIZON_D0, HORIZON_L };
 
 export interface CompressedPoint {
   rx: number;
@@ -11,15 +12,14 @@ export interface CompressedPoint {
 }
 
 /**
- * C1-continuous radial horizon compression preserving exact angular diameter.
- * For d <= D0: identity (d_c = d, scale = 1).
- * For d > D0:  d_c = D0 + L * (d - D0) / ((d - D0) + L), scale = d_c / d.
- * Max asymptotic distance = D0 + L = 36,000 u (safely inside camera far = 45,000 u).
+ * Logarithmic C1 radial compression preserving exact angular diameter.
+ * r <= D0: identity. r > D0: D0 + L * log1p((r - D0) / L).
+ * Keeps 20,000,000 u inside camera far = 45,000 u with strong 24-bit depth margin.
  */
-export function compressDistance(d: number): number {
-  if (d <= HORIZON_D0) return d;
-  const excess = d - HORIZON_D0;
-  return HORIZON_D0 + (HORIZON_L * excess) / (excess + HORIZON_L);
+export function compressDistance(r: number): number {
+  if (!Number.isFinite(r) || r <= 0) return 0;
+  if (r <= HORIZON_D0) return r;
+  return HORIZON_D0 + HORIZON_L * Math.log1p((r - HORIZON_D0) / HORIZON_L);
 }
 
 export function compressWorldToCamera(
@@ -34,22 +34,22 @@ export function compressWorldToCamera(
   const dx = wx - camX;
   const dy = wy - camY;
   const dz = wz - camZ;
-  const d = Math.hypot(dx, dy, dz);
-  out.trueDist = d;
-  if (d <= HORIZON_D0 || d <= 0.0001) {
+  const r = Math.hypot(dx, dy, dz);
+  out.trueDist = r;
+  if (!Number.isFinite(r) || r <= 1e-4 || r <= HORIZON_D0) {
     out.rx = dx;
     out.ry = dy;
     out.rz = dz;
-    out.renderDist = d;
+    out.renderDist = Number.isFinite(r) ? r : 0;
     out.scale = 1;
     return out;
   }
-  const dc = compressDistance(d);
-  const s = dc / d;
+  const rc = compressDistance(r);
+  const s = rc / r;
   out.rx = dx * s;
   out.ry = dy * s;
   out.rz = dz * s;
-  out.renderDist = dc;
+  out.renderDist = rc;
   out.scale = s;
   return out;
 }

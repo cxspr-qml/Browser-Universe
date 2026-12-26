@@ -52,7 +52,7 @@ float fbm(vec3 p) {
 void main() {
   vec3 d = normalize(vDir);
 
-  // Vibrant Moebius x Outer Wilds deep indigo-to-violet void (#0B0E24 -> #1B1433)
+  // Deep indigo-to-violet cosmic void gradient (#0B0E24 -> #1B1433)
   vec3 colIndigo = vec3(0.043, 0.055, 0.141);
   vec3 colViolet = vec3(0.106, 0.078, 0.200);
   float voidGrad = smoothstep(-0.85, 0.85, d.y * 0.72 + d.x * 0.35);

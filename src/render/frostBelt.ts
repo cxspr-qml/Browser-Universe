@@ -1,8 +1,12 @@
 import * as THREE from 'three';
-import type { BeltDef } from '../sim/types';
+import type { BeltDef } from '../types/space';
 import { compressWorldToCamera, type CompressedPoint } from './horizonCompress';
 
 const PALETTE = [0x6d6660, 0x8b8178, 0x544e4a, 0x8da0b0];
+
+interface OptionalDisposable {
+  dispose?: () => void;
+}
 
 export class FrostBelt {
   readonly mesh: THREE.InstancedMesh;
@@ -38,7 +42,7 @@ export class FrostBelt {
       this.positions[i * 3] = Math.cos(a) * r;
       this.positions[i * 3 + 1] = (rng() - 0.5) * def.thickness;
       this.positions[i * 3 + 2] = Math.sin(a) * r;
-      this.scales[i] = 16 + rng() * 44;
+      this.scales[i] = 40 + rng() * 110;
       euler.set(rng() * 6.2, rng() * 6.2, rng() * 6.2);
       this.tmpQuat.setFromEuler(euler);
       this.quats[i * 4] = this.tmpQuat.x;
@@ -68,11 +72,22 @@ export class FrostBelt {
       this.mesh.setMatrixAt(i, this.tmpMat);
     }
     this.mesh.instanceMatrix.needsUpdate = true;
-    this.mat.uniforms.uLightColor.value.setRGB(...starCol);
-    this.mat.uniforms.uSunDir.value.set(-camX, -camY, -camZ).normalize();
+    this.mat.uniforms.uLightColor.value.setRGB(starCol[0], starCol[1], starCol[2]);
+
+    const len = Math.hypot(camX, camY, camZ);
+    if (len > 1e-4) {
+      const inv = 1 / len;
+      this.mat.uniforms.uSunDir.value.set(-camX * inv, -camY * inv, -camZ * inv);
+    } else {
+      this.mat.uniforms.uSunDir.value.set(0, 1, 0);
+    }
   }
 
   dispose(): void {
+    const im = this.mesh.instanceMatrix as OptionalDisposable;
+    if (typeof im.dispose === 'function') im.dispose();
+    const ic = this.mesh.instanceColor as OptionalDisposable | null;
+    if (ic && typeof ic.dispose === 'function') ic.dispose();
     this.mesh.dispose();
   }
 }

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { SHARED_NOISE_GLSL } from '../engine/shaders/glslNoise';
-import type { StarDef } from '../engine/types';
+import type { StarBody } from '../types/space';
+
+type StarShaderDef = Pick<StarBody, 'coreColor' | 'coronaColor' | 'seed'>;
 
 const STAR_VERT = /* glsl */ `
 precision highp float;
@@ -32,12 +34,10 @@ void main() {
   vec3 n = normalize(vNormal);
   vec3 v = normalize(vViewDir);
 
-  // Boiling photosphere granulation
   float flow = fbm(p * 3.8 + vec3(uTime * 0.08, -uTime * 0.05, uTime * 0.06) + uSeed);
   float cells = fbm(p * 9.5 + vec3(flow * 1.4) - uTime * 0.12 + uSeed * 0.3);
   float gran = clamp(flow * 0.55 + cells * 0.45, 0.0, 1.0);
 
-  // Incandescent center & fiery corona limb without bloom
   float ndotv = clamp(dot(n, v), 0.0, 1.0);
   float limb = pow(1.0 - ndotv, 1.9);
   vec3 hotCore = mix(uCoronaColor, uCoreColor, smoothstep(0.18, 0.72, gran));
@@ -100,28 +100,11 @@ void main() {
 }
 `;
 
-const PINPOINT_FRAG = /* glsl */ `
-precision highp float;
-uniform vec3 uColor;
-uniform float uAlpha;
-varying vec2 vUv;
-
-void main() {
-  vec2 p = (vUv - 0.5) * 2.0;
-  float r = length(p);
-  float dotCore = exp(-r * r * 26.0);
-  float halo = exp(-r * 4.5) * 0.48;
-  float outerFade = 1.0 - smoothstep(0.65, 1.0, r);
-  float alpha = (dotCore + halo) * outerFade * uAlpha;
-  gl_FragColor = vec4(mix(uColor, vec3(1.0), dotCore * 0.55) * 1.15, clamp(alpha, 0.0, 1.0));
-}
-`;
-
-export function createStarSurfaceMaterial(def: StarDef): THREE.ShaderMaterial {
+export function createStarSurfaceMaterial(def: StarShaderDef): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
-      uCoreColor: { value: new THREE.Color(...def.coreColor) },
-      uCoronaColor: { value: new THREE.Color(...def.coronaColor) },
+      uCoreColor: { value: new THREE.Color(def.coreColor[0], def.coreColor[1], def.coreColor[2]) },
+      uCoronaColor: { value: new THREE.Color(def.coronaColor[0], def.coronaColor[1], def.coronaColor[2]) },
       uTime: { value: 0 },
       uSeed: { value: def.seed },
     },
@@ -131,11 +114,11 @@ export function createStarSurfaceMaterial(def: StarDef): THREE.ShaderMaterial {
   });
 }
 
-export function createProminenceMaterial(def: StarDef): THREE.ShaderMaterial {
+export function createProminenceMaterial(def: StarShaderDef): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
-      uCoreColor: { value: new THREE.Color(...def.coreColor) },
-      uCoronaColor: { value: new THREE.Color(...def.coronaColor) },
+      uCoreColor: { value: new THREE.Color(def.coreColor[0], def.coreColor[1], def.coreColor[2]) },
+      uCoronaColor: { value: new THREE.Color(def.coronaColor[0], def.coronaColor[1], def.coronaColor[2]) },
       uTime: { value: 0 },
       uSeed: { value: def.seed },
     },
@@ -156,28 +139,13 @@ export function createCoronaSpriteMaterial(
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
-      uCoreColor: { value: new THREE.Color(...coreColor) },
-      uCoronaColor: { value: new THREE.Color(...coronaColor) },
+      uCoreColor: { value: new THREE.Color(coreColor[0], coreColor[1], coreColor[2]) },
+      uCoronaColor: { value: new THREE.Color(coronaColor[0], coronaColor[1], coronaColor[2]) },
       uSpikeStrength: { value: spikeStrength },
       uOpacity: { value: opacity },
     },
     vertexShader: SPRITE_VERT,
     fragmentShader: CORONA_FRAG,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-  });
-}
-
-export function createPinpointMaterial(color: [number, number, number]): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uColor: { value: new THREE.Color(...color) },
-      uAlpha: { value: 0 },
-    },
-    vertexShader: SPRITE_VERT,
-    fragmentShader: PINPOINT_FRAG,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,

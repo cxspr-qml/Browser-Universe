@@ -1,0 +1,37 @@
+export const R_STAR_DEFAULT_U = 2800;
+export const AU_IN_RSTAR = 80.0;
+export const AU_TO_U = R_STAR_DEFAULT_U * AU_IN_RSTAR;
+
+export const SOLAR_AU_SLOTS = [
+  0.387, 0.723, 1.0, 1.524, 5.204, 9.583, 19.218, 30.11,
+] as const;
+
+export const BELT_CENTER_AU = 2.7;
+export const BELT_INNER_AU = 2.35;
+export const BELT_OUTER_AU = 3.05;
+export const BELT_THICKNESS_U = 8000;
+export const BELT_MAX_MOBILE = 900;
+export const BELT_MAX_DESKTOP = 1800;
+
+// Calibrated so a 1 AU planet sweeps a 42 deg portrait viewport in 220 s.
+export const OMEGA_1AU_RAD_S = (42 * Math.PI) / (180 * 220);
+
+export const BINARY_SEPARATION_U = 14000;
+export const BINARY_CLEARANCE_FACTOR = 3.5;
+
+export const CRUISE_BASE = 300;
+export const CRUISE_SLOPE = 0.08;
+export const CRUISE_MAX = 600000;
+
+export const SOI_RADIUS_MULT = 8;
+export const SOI_ORBIT_MULT = 0.015;
+export const SOI_BLEND_INNER = 0.75;
+
+// Logarithmic C1 horizon compression keeping 20M u safely inside SPACE_FAR.
+export const HORIZON_D0 = 4000;
+export const HORIZON_L = 4800;
+
+export const SPACE_NEAR = 4;
+export const SPACE_FAR = 45000;
+export const COCKPIT_NEAR = 0.08;
+export const COCKPIT_FAR = 12;

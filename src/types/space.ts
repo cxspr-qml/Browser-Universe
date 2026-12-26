@@ -1,8 +1,7 @@
-import type { StarClass } from '../engine/types';
-
+export type StarClass = 'O' | 'B' | 'A' | 'F' | 'G' | 'K' | 'M';
 export type SystemArchetype = 'single' | 'binary' | 'blackhole';
-export type WarpPhase = 'idle' | 'spool' | 'tunnel' | 'arrive';
 export type PlanetKind = 'rocky' | 'gas' | 'lava' | 'ice';
+export type WarpPhase = 'idle' | 'spool' | 'tunnel' | 'arrive';
 
 export interface Vec3d {
   x: number;
@@ -15,6 +14,27 @@ export interface Quat {
   y: number;
   z: number;
   w: number;
+}
+
+export interface StarSpec {
+  cls: StarClass;
+  weight: number;
+  coreColor: string;
+  coronaColor: string;
+  lightColor: string;
+  coreRgb: [number, number, number];
+  coronaRgb: [number, number, number];
+  lightRgb: [number, number, number];
+}
+
+export interface KeplerElements {
+  semiMajor: number;
+  eccentricity: number;
+  inclination: number;
+  ascNode: number;
+  argPeriapsis: number;
+  meanAnomaly0: number;
+  omega: number;
 }
 
 export interface OrbitalBody {
@@ -36,6 +56,7 @@ export interface StarBody extends OrbitalBody {
   theta0: number;
   omega: number;
   inclination: number;
+  spinSpeed: number;
   seed: number;
 }
 
@@ -74,17 +95,11 @@ export interface RingDef {
   colorB: [number, number, number];
 }
 
-export interface PlanetBody extends OrbitalBody {
+export interface PlanetBody extends OrbitalBody, KeplerElements {
   id: string;
   name: string;
   kind: PlanetKind;
   mass: number;
-  semiMajor: number;
-  eccentricity: number;
-  theta0: number;
-  omega: number;
-  inclination: number;
-  ascNode: number;
   spinSpeed: number;
   axialTilt: number;
   primaryColor: [number, number, number];

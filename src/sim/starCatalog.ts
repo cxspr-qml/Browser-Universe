@@ -1,12 +1,11 @@
-import type { StarClass, StarSpec } from '../engine/types';
+import type { StarClass, StarSpec } from '../types/space';
 
 function hexToRgb01(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const n = parseInt(clean, 16);
+  const n = parseInt(hex.replace('#', ''), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
-// Exact CDF weights summing to 100.0% (+25% blue-star boost across O/B)
+// Weights sum to 100.0% with elevated O/B frequency for spectral variety.
 export const STAR_CATALOG: readonly StarSpec[] = [
   {
     cls: 'O',
@@ -92,14 +91,4 @@ export function pickStarSpec(u01: number): StarSpec {
     if (target < acc) return STAR_CATALOG[i];
   }
   return STAR_CATALOG[STAR_CATALOG.length - 1];
-}
-
-const STAR_PREFIXES = ['ALTA', 'BORE', 'CADE', 'DRAC', 'ELAR', 'FENN', 'GLOR', 'HELI', 'IONA', 'JOVE', 'KORA', 'LYRA', 'MIRA', 'NOVA', 'ORIO', 'PYRE', 'QUAS', 'RIGA', 'SOLA', 'TALA', 'URSA', 'VEGA', 'WYRN', 'XENO', 'YAMA', 'ZERA'];
-const STAR_SUFFIXES = ['IS', 'ON', 'AR', 'UM', 'EX', 'IA', 'OR', 'EN', 'US', 'AL'];
-
-export function makeStarName(cls: StarClass, rng: () => number): string {
-  const pre = STAR_PREFIXES[Math.floor(rng() * STAR_PREFIXES.length)];
-  const suf = STAR_SUFFIXES[Math.floor(rng() * STAR_SUFFIXES.length)];
-  const num = 10 + Math.floor(rng() * 89);
-  return `${pre}${suf} ${cls}-${num}`;
 }

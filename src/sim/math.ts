@@ -1,11 +1,7 @@
-import type { CompressedPlacement, Quat } from './types';
+import type { Quat, Vec3d } from '../types/space';
 
 export const STICK_DEADZONE = 0.12;
 export const STICK_CURVE = 1.8;
-export const D_MAX = 1800; // Horizon compression threshold D_comp
-export const D_CEILING = 7800;
-export const D_COMPRESSION_SCALE = 3600;
-export const SECTOR_SIZE = 4000;
 
 export function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)));
@@ -46,7 +42,7 @@ export function rotateByInverseQuat(
   vy: number,
   vz: number,
   q: Quat,
-  out: { x: number; y: number; z: number }
+  out: Vec3d
 ): void {
   const qx = -q.x;
   const qy = -q.y;
@@ -74,60 +70,4 @@ export function stepSpring(
   const nextVel = velocity + accel * dt;
   out.value = value + nextVel * dt;
   out.velocity = nextVel;
-}
-
-export function compressPlacement(
-  bodyX: number,
-  bodyY: number,
-  bodyZ: number,
-  bodyRadius: number,
-  shipX: number,
-  shipY: number,
-  shipZ: number,
-  out: CompressedPlacement
-): void {
-  const dx = bodyX - shipX;
-  const dy = bodyY - shipY;
-  const dz = bodyZ - shipZ;
-  const trueDist = Math.hypot(dx, dy, dz);
-  out.trueDistance = trueDist;
-
-  if (trueDist <= 0.0001) {
-    out.relX = 0;
-    out.relY = 0;
-    out.relZ = 0;
-    out.renderDistance = 0;
-    out.renderRadius = bodyRadius;
-    return;
-  }
-
-  if (trueDist <= D_MAX) {
-    out.relX = dx;
-    out.relY = dy;
-    out.relZ = dz;
-    out.renderDistance = trueDist;
-    out.renderRadius = bodyRadius;
-    return;
-  }
-
-  const excess = trueDist - D_MAX;
-  const dRender = D_MAX + (D_CEILING - D_MAX) * (1 - Math.exp(-excess / D_COMPRESSION_SCALE));
-  const scale = dRender / trueDist;
-  out.relX = dx * scale;
-  out.relY = dy * scale;
-  out.relZ = dz * scale;
-  out.renderDistance = dRender;
-  out.renderRadius = bodyRadius * scale;
-}
-
-export function computeSectorCoords(
-  posX: number,
-  posY: number,
-  posZ: number
-): { sx: number; sy: number; sz: number } {
-  return {
-    sx: Math.floor(posX / SECTOR_SIZE),
-    sy: Math.floor(posY / SECTOR_SIZE),
-    sz: Math.floor(posZ / SECTOR_SIZE),
-  };
 }

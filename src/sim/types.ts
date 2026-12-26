@@ -1,0 +1,196 @@
+import type { StarClass } from '../engine/types';
+
+export type SystemArchetype = 'single' | 'binary' | 'blackhole';
+export type WarpPhase = 'idle' | 'spool' | 'tunnel' | 'arrive';
+export type PlanetKind = 'rocky' | 'gas' | 'lava' | 'ice';
+
+export interface Vec3d {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface Quat {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+}
+
+export interface OrbitalBody {
+  getPosition: (t: number, out: Vec3d) => Vec3d;
+  getVelocity: (t: number, out: Vec3d) => Vec3d;
+  radius: number;
+  soiRadius: number;
+}
+
+export interface StarBody extends OrbitalBody {
+  id: string;
+  name: string;
+  cls: StarClass;
+  mass: number;
+  coreColor: [number, number, number];
+  coronaColor: [number, number, number];
+  lightColor: [number, number, number];
+  orbitRadius: number;
+  theta0: number;
+  omega: number;
+  inclination: number;
+  seed: number;
+}
+
+export interface BlackHoleBody extends OrbitalBody {
+  id: string;
+  name: string;
+  mass: number;
+  discInnerR: number;
+  discOuterR: number;
+  tiltX: number;
+  tiltZ: number;
+  colorA: [number, number, number];
+  colorB: [number, number, number];
+  seed: number;
+}
+
+export interface MoonBody extends OrbitalBody {
+  id: string;
+  name: string;
+  parentId: string;
+  orbitRadius: number;
+  theta0: number;
+  omega: number;
+  inclination: number;
+  colorA: [number, number, number];
+  colorB: [number, number, number];
+  seed: number;
+}
+
+export interface RingDef {
+  innerScale: number;
+  outerScale: number;
+  tiltX: number;
+  tiltZ: number;
+  colorA: [number, number, number];
+  colorB: [number, number, number];
+}
+
+export interface PlanetBody extends OrbitalBody {
+  id: string;
+  name: string;
+  kind: PlanetKind;
+  mass: number;
+  semiMajor: number;
+  eccentricity: number;
+  theta0: number;
+  omega: number;
+  inclination: number;
+  ascNode: number;
+  spinSpeed: number;
+  axialTilt: number;
+  primaryColor: [number, number, number];
+  secondaryColor: [number, number, number];
+  accentColor: [number, number, number];
+  atmoColor: [number, number, number];
+  atmoIntensity: number;
+  ring?: RingDef;
+  moons: MoonBody[];
+  seed: number;
+}
+
+export interface BeltDef {
+  innerR: number;
+  outerR: number;
+  thickness: number;
+  count: number;
+  spinSpeed: number;
+  seed: number;
+}
+
+export interface StarSystem {
+  gx: number;
+  gy: number;
+  gz: number;
+  seed: number;
+  name: string;
+  archetype: SystemArchetype;
+  badge: string;
+  stars: StarBody[];
+  blackHole: BlackHoleBody | null;
+  planets: PlanetBody[];
+  belt: BeltDef;
+  heroPlanetId: string;
+  spawnPos: Vec3d;
+  spawnYaw: number;
+  spawnPitch: number;
+}
+
+export interface ActiveFrame {
+  bodyId: string | null;
+  blend: number;
+  velX: number;
+  velY: number;
+  velZ: number;
+}
+
+export interface ControlInput {
+  stickX: number;
+  stickY: number;
+  engineOn: boolean;
+}
+
+export interface ShipState {
+  posX: number;
+  posY: number;
+  posZ: number;
+  velX: number;
+  velY: number;
+  velZ: number;
+  relSpeed: number;
+  yaw: number;
+  pitch: number;
+  bankAngle: number;
+  bankVel: number;
+  leadYaw: number;
+  leadYawVel: number;
+  leadPitch: number;
+  leadPitchVel: number;
+  quat: Quat;
+  speed: number;
+  targetSpeed: number;
+  throttleBlend: number;
+  gravPullX: number;
+  gravPullY: number;
+  gravPullZ: number;
+  gravMag: number;
+  gravG: number;
+  gravLocalX: number;
+  gravLocalY: number;
+  gravLocalZ: number;
+  nearestName: string;
+  nearestDistance: number;
+  nearestSurfaceDist: number;
+  cushionActive: boolean;
+  starHeat: number;
+  engineOn: boolean;
+  activeFrame: ActiveFrame;
+  starLightDirX: number;
+  starLightDirY: number;
+  starLightDirZ: number;
+  starLightR: number;
+  starLightG: number;
+  starLightB: number;
+  starClass: StarClass | 'BH';
+}
+
+export interface WarpSnapshot {
+  phase: WarpPhase;
+  progress: number;
+  elapsed: number;
+  fov: number;
+  warpPulse: number;
+  streakStrength: number;
+  flashAlpha: number;
+  targetGx: number;
+  targetGy: number;
+  targetGz: number;
+}

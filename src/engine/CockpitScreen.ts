@@ -1,10 +1,9 @@
 import * as THREE from 'three';
-import { computeSectorCoords } from './Physics';
-import type { ShipState } from './types';
+import type { ShipState, StarSystem, WarpSnapshot } from '../sim/types';
 
 const WIDTH = 512;
 const HEIGHT = 256;
-const UPDATE_INTERVAL = 0.1; // Max 10 Hz
+const UPDATE_INTERVAL = 0.1;
 
 export class CockpitScreen {
   readonly canvas: HTMLCanvasElement;
@@ -16,11 +15,8 @@ export class CockpitScreen {
     this.canvas = document.createElement('canvas');
     this.canvas.width = WIDTH;
     this.canvas.height = HEIGHT;
-
     const ctx = this.canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Could not initialize 2D context for CockpitScreen');
-    }
+    if (!ctx) throw new Error('Could not initialize 2D context for CockpitScreen');
     this.ctx = ctx;
 
     this.texture = new THREE.CanvasTexture(this.canvas);
@@ -30,33 +26,32 @@ export class CockpitScreen {
     this.texture.colorSpace = THREE.SRGBColorSpace;
   }
 
-  update(state: ShipState, dt: number, force = false): void {
+  update(state: ShipState, system: StarSystem, warp: WarpSnapshot, dt: number, force = false): void {
     this.accumulator += dt;
-    if (!force && this.accumulator < UPDATE_INTERVAL) {
-      return;
-    }
+    if (!force && this.accumulator < UPDATE_INTERVAL) return;
     this.accumulator = 0;
-    this.draw(state);
+    this.draw(state, system, warp);
     this.texture.needsUpdate = true;
   }
 
-  private draw(state: ShipState): void {
+  private draw(state: ShipState, system: StarSystem, warp: WarpSnapshot): void {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, WIDTH, HEIGHT);
 
-    // Opaque deep aerospace glass backing
     const bg = ctx.createLinearGradient(0, 0, 0, HEIGHT);
-    bg.addColorStop(0, '#09111c');
-    bg.addColorStop(1, '#050a12');
+    bg.addColorStop(0, '#08121f');
+    bg.addColorStop(1, '#040911');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-    // Outer technical frame & corner ticks
-    ctx.strokeStyle = 'rgba(108, 198, 240, 0.38)';
+    const isWarping = warp.phase !== 'idle';
+    const accent = isWarping ? '#3ce3f0' : state.engineOn ? '#f59e0b' : 'rgba(125, 211, 252, 0.58)';
+
+    ctx.strokeStyle = 'rgba(60, 227, 240, 0.34)';
     ctx.lineWidth = 2;
     ctx.strokeRect(8, 8, WIDTH - 16, HEIGHT - 16);
 
-    ctx.strokeStyle = state.engineOn ? '#f59e0b' : 'rgba(125, 211, 252, 0.55)';
+    ctx.strokeStyle = accent;
     ctx.lineWidth = 3;
     const c = 16;
     ctx.beginPath();
@@ -66,155 +61,132 @@ export class CockpitScreen {
     ctx.moveTo(WIDTH - 8 - c, HEIGHT - 8); ctx.lineTo(WIDTH - 8, HEIGHT - 8); ctx.lineTo(WIDTH - 8, HEIGHT - 8 - c);
     ctx.stroke();
 
-    // Vertical divider separating avionics from gravity radar
     ctx.strokeStyle = 'rgba(108, 198, 240, 0.22)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(318, 24);
-    ctx.lineTo(318, HEIGHT - 24);
+    ctx.moveTo(324, 24);
+    ctx.lineTo(324, HEIGHT - 24);
     ctx.stroke();
 
-    // Top row: Engine status label & hover cushion flag
-    ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, monospace';
+    // Top row: Engine / Warp state
+    ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'left';
-    ctx.fillStyle = state.engineOn ? '#fbbf24' : '#7ea2bf';
-    ctx.fillText(state.engineOn ? 'ENGINE ON' : 'ENGINE OFF', 24, 42);
-
-    // Status bar pip
-    ctx.fillStyle = state.engineOn ? '#f59e0b' : '#26394e';
-    ctx.fillRect(24, 50, 128, 5);
-    if (state.engineOn) {
-      ctx.fillStyle = '#fde68a';
-      ctx.fillRect(24, 50, Math.min(128, Math.round(128 * state.throttleBlend)), 5);
+    if (isWarping) {
+      ctx.fillStyle = '#3ce3f0';
+      const label = warp.phase === 'spool'
+        ? `WARP SPOOL · ${warp.targetGx}·${warp.targetGy}·${warp.targetGz}`
+        : warp.phase === 'tunnel' ? 'HYPERSPACE TRANSIT' : 'ARRIVING · LOCKED';
+      ctx.fillText(label, 22, 42);
+    } else {
+      ctx.fillStyle = state.engineOn ? '#fbbf24' : '#7ea2bf';
+      ctx.fillText(state.engineOn ? 'SUPERCRUISE ON' : 'ENGINE OFF', 22, 42);
     }
 
-    if (state.cushionActive) {
-      ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillStyle = isWarping ? '#3ce3f0' : state.engineOn ? '#f59e0b' : '#26394e';
+    ctx.fillRect(22, 50, 146, 5);
+    if (state.engineOn && !isWarping) {
+      ctx.fillStyle = '#fde68a';
+      ctx.fillRect(22, 50, Math.min(146, Math.round(146 * state.throttleBlend)), 5);
+    }
+
+    if (state.starHeat > 0.05) {
+      ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillStyle = '#fb923c';
+      ctx.textAlign = 'right';
+      ctx.fillText('THERMAL', 310, 41);
+    } else if (state.cushionActive) {
+      ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.fillStyle = '#fb7185';
       ctx.textAlign = 'right';
-      ctx.fillText('CUSHION', 302, 41);
+      ctx.fillText('CUSHION', 310, 41);
     }
 
-    // Hero speed readout
+    // Hero speed readout (shows relative SOI speed when blended inside a planet frame)
+    const showSpd = state.activeFrame.blend > 0.2 ? state.relSpeed : state.speed;
     ctx.textAlign = 'left';
-    ctx.font = '700 68px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillStyle = '#f1f5f9';
-    const spdStr = String(Math.round(state.speed)).padStart(3, '0');
-    ctx.fillText(spdStr, 22, 124);
+    ctx.font = '700 60px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillStyle = isWarping ? '#a5f3fc' : '#f1f5f9';
+    ctx.fillText(isWarping ? '---' : String(Math.round(showSpd)).padStart(4, ' '), 20, 120);
 
-    ctx.font = '600 15px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillStyle = '#7dd3fc';
-    ctx.fillText('U/S', 152, 92);
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.8)';
-    ctx.font = '500 12px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText('VELOCITY', 152, 114);
+    ctx.fillText('U/S', 186, 92);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+    ctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(state.activeFrame.blend > 0.2 ? 'SOI REL VEL' : 'VELOCITY', 186, 112);
 
-    // Speed bar meter (0..80 u/s) with altitude-ramped target tick & cruise marker at 64
-    const barX = 24;
-    const barY = 136;
-    const barW = 276;
-    const barH = 10;
-    const maxSpd = 80;
+    // Adaptive Supercruise bar (0..3800 u/s)
+    const barX = 22; const barY = 134; const barW = 286; const barH = 10; const maxSpd = 3800;
     ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
     ctx.fillRect(barX, barY, barW, barH);
-    const fillRatio = Math.min(1, state.speed / maxSpd);
-    ctx.fillStyle = state.engineOn ? '#f59e0b' : '#38bdf8';
-    ctx.fillRect(barX, barY, Math.round(barW * fillRatio), barH);
-    if (state.engineOn) {
-      const targetX = Math.round(barX + barW * Math.min(1, state.targetSpeed / maxSpd));
+    const ratio = isWarping ? warp.progress : Math.min(1, state.speed / maxSpd);
+    ctx.fillStyle = isWarping ? '#3ce3f0' : state.engineOn ? '#f59e0b' : '#38bdf8';
+    ctx.fillRect(barX, barY, Math.round(barW * ratio), barH);
+    if (!isWarping && state.engineOn) {
+      const tx = Math.round(barX + barW * Math.min(1, state.targetSpeed / maxSpd));
       ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(targetX - 1, barY - 2, 2, barH + 4);
+      ctx.fillRect(tx - 1, barY - 2, 2, barH + 4);
     }
-    const cruiseX = Math.round(barX + barW * (64 / maxSpd));
-    ctx.fillStyle = '#fde68a';
-    ctx.fillRect(cruiseX - 1, barY - 3, 2, barH + 6);
 
-    // Nearest body section
+    // Nearest body
     ctx.fillStyle = 'rgba(125, 211, 252, 0.72)';
-    ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText('NEAREST BODY', 24, 174);
-
+    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('NEAREST BODY', 22, 172);
     ctx.fillStyle = '#f8fafc';
-    ctx.font = '700 22px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(state.nearestName, 24, 198);
-
+    ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(state.nearestName.slice(0, 14), 22, 196);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#38bdf8';
-    ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`${Math.round(state.nearestSurfaceDist)} M`, 300, 198);
+    ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(`${Math.round(state.nearestSurfaceDist).toLocaleString()} M`, 308, 196);
 
-    // Sector coordinates bottom line + local star class
-    const sector = computeSectorCoords(state.posX, state.posY, state.posZ);
+    // Bottom-left: Galactic coords + procedural system name + archetype badge
     ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
-    ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`SECTOR ${sector.sx} · ${sector.sy} · ${sector.sz}`, 24, 232);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = `rgb(${Math.round(state.starLightR * 255)}, ${Math.round(state.starLightG * 255)}, ${Math.round(state.starLightB * 255)})`;
-    ctx.fillText(`${state.starClass}-STAR`, 300, 232);
+    ctx.fillStyle = '#3ce3f0';
+    ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const sysLine = `${system.gx}·${system.gy}·${system.gz} · ${system.name} · ${system.badge}`;
+    ctx.fillText(sysLine, 22, 232, 290);
 
-    // Right panel: 2D Gravity-pull indicator
-    const cx = 412;
-    const cy = 122;
-    const rad = 64;
-
+    // Right panel: Gravity well radar (<= 2.8 G)
+    const cx = 416; const cy = 122; const rad = 64;
     ctx.textAlign = 'center';
     ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillStyle = 'rgba(125, 211, 252, 0.78)';
-    ctx.fillText('GRAV PULL', cx, 38);
+    ctx.fillText('GRAV WELL', cx, 38);
 
-    // Polar rings & crosshairs
-    ctx.strokeStyle = 'rgba(108, 198, 240, 0.25)';
+    ctx.strokeStyle = 'rgba(60, 227, 240, 0.24)';
     ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, rad * 0.5, 0, Math.PI * 2);
-    ctx.stroke();
-
+    ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, rad * 0.5, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(cx - rad - 6, cy); ctx.lineTo(cx + rad + 6, cy);
     ctx.moveTo(cx, cy - rad - 6); ctx.lineTo(cx, cy + rad + 6);
     ctx.stroke();
 
-    // Local gravity pull vector projected to cockpit X/Y plane
-    const gNorm = Math.min(1, state.gravMag / 14);
-    if (gNorm > 0.015) {
+    const gNorm = Math.min(1, state.gravG / 2.8);
+    if (gNorm > 0.02) {
       const len = Math.max(8, gNorm * (rad - 8));
       const inv = 1 / Math.max(0.0001, Math.hypot(state.gravLocalX, state.gravLocalY, state.gravLocalZ * 0.25));
-      const vx = state.gravLocalX * inv * len;
-      const vy = -state.gravLocalY * inv * len;
-      const ex = cx + vx;
-      const ey = cy + vy;
-
-      ctx.strokeStyle = state.gravMag > 8 ? '#fb7185' : '#fbbf24';
+      const ex = cx + state.gravLocalX * inv * len;
+      const ey = cy - state.gravLocalY * inv * len;
+      ctx.strokeStyle = state.gravG > 1.8 ? '#fb7185' : '#fbbf24';
       ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(ex, ey);
-      ctx.stroke();
-
-      ctx.fillStyle = state.gravMag > 8 ? '#fda4af' : '#fde68a';
-      ctx.beginPath();
-      ctx.arc(ex, ey, 6, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.fillStyle = state.gravG > 1.8 ? '#fda4af' : '#fde68a';
+      ctx.beginPath(); ctx.arc(ex, ey, 6, 0, Math.PI * 2); ctx.fill();
     } else {
-      ctx.fillStyle = 'rgba(125, 211, 252, 0.4)';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 4, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = 'rgba(60, 227, 240, 0.45)';
+      ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Keep G magnitude safely inside the radar bezel ring
     ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillStyle = state.gravMag > 8 ? '#fda4af' : '#e2e8f0';
-    ctx.fillText(`${state.gravMag.toFixed(1)} G`, cx, cy + 44);
+    ctx.fillStyle = state.gravG > 1.8 ? '#fda4af' : '#e2e8f0';
+    ctx.fillText(`${state.gravG.toFixed(1)} G`, cx, cy + 44);
 
     ctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
     const dirTag = state.gravLocalZ < -0.5 ? 'FWD WELL' : state.gravLocalZ > 0.5 ? 'AFT WELL' : 'LATERAL';
-    ctx.fillText(state.gravMag > 0.1 ? dirTag : 'NOMINAL', cx, 232);
+    ctx.fillText(state.gravG > 0.05 ? dirTag : 'NOMINAL', cx, 232);
   }
 
   dispose(): void {

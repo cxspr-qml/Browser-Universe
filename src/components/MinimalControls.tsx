@@ -35,16 +35,26 @@ export function MinimalControls({ input }: MinimalControlsProps) {
     inputRef.current?.removeControlPointer(e.pointerId, false);
   };
 
+  const handleWarpPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    inputRef.current?.addControlPointer(e.pointerId, false);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    inputRef.current?.requestWarp();
+    e.currentTarget.blur();
+  };
+
+  const handleWarpPointerEnd = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    inputRef.current?.removeControlPointer(e.pointerId, false);
+  };
+
   const resetStick = (pointerId?: number) => {
     const pid = pointerId ?? stickPointerIdRef.current;
-    if (pid !== null) {
-      inputRef.current?.removeControlPointer(pid, true);
-    }
+    if (pid !== null) inputRef.current?.removeControlPointer(pid, true);
     stickPointerIdRef.current = null;
     inputRef.current?.setStick(0, 0);
-    if (stickKnobRef.current) {
-      stickKnobRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
-    }
+    if (stickKnobRef.current) stickKnobRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
   };
 
   const updateStickFromEvent = (clientX: number, clientY: number) => {
@@ -52,11 +62,7 @@ export function MinimalControls({ input }: MinimalControlsProps) {
     let dx = clientX - stickCenterRef.current.x;
     let dy = clientY - stickCenterRef.current.y;
     const dist = Math.hypot(dx, dy);
-    if (dist > maxR) {
-      const scale = maxR / dist;
-      dx *= scale;
-      dy *= scale;
-    }
+    if (dist > maxR) { const s = maxR / dist; dx *= s; dy *= s; }
     if (stickKnobRef.current) {
       stickKnobRef.current.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0px)`;
     }
@@ -101,27 +107,39 @@ export function MinimalControls({ input }: MinimalControlsProps) {
         paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
       }}
     >
-      {/* Control 1: Latching Cruise Toggle */}
-      <button
-        type="button"
-        aria-pressed={engineOn}
-        aria-label="Engine On"
-        onPointerDown={handleEnginePointerDown}
-        onPointerUp={handleEnginePointerEnd}
-        onPointerCancel={handleEnginePointerEnd}
-        onClick={(e) => {
-          if (e.detail === 0) inputRef.current?.toggleEngine();
-        }}
-        className={`pointer-events-auto mb-3.5 flex h-13 min-w-[136px] touch-none select-none items-center justify-center rounded-full border-2 px-5 text-xs font-bold tracking-wider transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 sm:mb-4 sm:h-14 sm:min-w-[148px] sm:px-6 sm:text-sm ${
-          engineOn
-            ? 'border-amber-300 bg-amber-500/85 text-slate-950 shadow-[0_0_24px_rgba(245,158,11,0.45)]'
-            : 'border-sky-300/45 bg-slate-950/75 text-sky-100 hover:border-sky-300/80'
-        }`}
-      >
-        <span className="whitespace-nowrap">{engineOn ? 'ENGINE ON' : 'Engine On'}</span>
-      </button>
+      {/* Left Cluster: WARP stacked 10px above Engine On on portrait; side-by-side on landscape */}
+      <div className="mb-2 flex flex-col-reverse items-start gap-[10px] sm:mb-4 sm:flex-row sm:items-center sm:gap-3">
+        <button
+          type="button"
+          aria-pressed={engineOn}
+          aria-label="Engine On"
+          onPointerDown={handleEnginePointerDown}
+          onPointerUp={handleEnginePointerEnd}
+          onPointerCancel={handleEnginePointerEnd}
+          onClick={(e) => { if (e.detail === 0) inputRef.current?.toggleEngine(); }}
+          className={`pointer-events-auto flex h-12 w-[164px] touch-none select-none items-center justify-center rounded-full border-2 px-5 text-xs font-bold tracking-wider transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 sm:h-14 sm:w-[148px] sm:text-sm ${
+            engineOn
+              ? 'border-amber-300 bg-amber-500/85 text-slate-950 shadow-[0_0_24px_rgba(245,158,11,0.45)]'
+              : 'border-sky-300/45 bg-slate-950/75 text-sky-100 hover:border-sky-300/80'
+          }`}
+        >
+          <span className="whitespace-nowrap">{engineOn ? 'ENGINE ON' : 'Engine On'}</span>
+        </button>
 
-      {/* Control 2: Continuous Radial Flight Stick (112x112 portrait, 128x128 landscape) */}
+        <button
+          type="button"
+          aria-label="Warp Drive"
+          onPointerDown={handleWarpPointerDown}
+          onPointerUp={handleWarpPointerEnd}
+          onPointerCancel={handleWarpPointerEnd}
+          onClick={(e) => { if (e.detail === 0) inputRef.current?.requestWarp(); }}
+          className="pointer-events-auto flex h-[40px] w-[164px] touch-none select-none items-center justify-center rounded-full border-2 border-[#3ce3f0]/65 bg-slate-950/78 px-4 text-xs font-bold tracking-[0.18em] text-[#3ce3f0] transition-colors duration-150 hover:border-[#3ce3f0] hover:bg-[#3ce3f0]/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3ce3f0] sm:h-14 sm:w-[116px] sm:text-sm"
+        >
+          <span className="whitespace-nowrap">WARP</span>
+        </button>
+      </div>
+
+      {/* Right Control: Continuous Radial Flight Stick (112x112 portrait, 128x128 landscape) */}
       <div
         ref={stickBaseRef}
         className="pointer-events-none relative flex h-[112px] w-[112px] items-center justify-center rounded-full border-2 border-sky-300/35 bg-slate-950/65 sm:h-[128px] sm:w-[128px]"

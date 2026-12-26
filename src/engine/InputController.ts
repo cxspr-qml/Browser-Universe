@@ -1,6 +1,7 @@
-import type { ControlInput } from './types';
+import type { ControlInput } from '../sim/types';
 
 export type EngineToggleListener = (engineOn: boolean) => void;
+export type WarpRequestListener = () => void;
 
 export class InputController {
   private readonly keys = new Set<string>();
@@ -10,6 +11,7 @@ export class InputController {
   private stickY = 0;
   private engineOn = false;
   private readonly listeners = new Set<EngineToggleListener>();
+  private readonly warpListeners = new Set<WarpRequestListener>();
   private readonly out: ControlInput = { stickX: 0, stickY: 0, engineOn: false };
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -25,6 +27,10 @@ export class InputController {
     }
     if (code === 'Space' && !e.repeat) {
       this.toggleEngine();
+      return;
+    }
+    if (code === 'KeyJ' && !e.repeat) {
+      this.requestWarp();
       return;
     }
     this.keys.add(code);
@@ -43,9 +49,7 @@ export class InputController {
   };
 
   private readonly onVisibilityChange = (): void => {
-    if (document.hidden) {
-      this.clearAll();
-    }
+    if (document.hidden) this.clearAll();
   };
 
   constructor() {
@@ -58,9 +62,16 @@ export class InputController {
   onEngineChange(listener: EngineToggleListener): () => void {
     this.listeners.add(listener);
     listener(this.engineOn);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return () => { this.listeners.delete(listener); };
+  }
+
+  onWarpRequest(listener: WarpRequestListener): () => void {
+    this.warpListeners.add(listener);
+    return () => { this.warpListeners.delete(listener); };
+  }
+
+  requestWarp(): void {
+    this.warpListeners.forEach((fn) => fn());
   }
 
   toggleEngine(): void {
@@ -107,20 +118,15 @@ export class InputController {
       this.stickActivePointer ||
       Math.abs(this.stickX) > 0.05 ||
       Math.abs(this.stickY) > 0.05 ||
-      this.keys.has('KeyW') ||
-      this.keys.has('KeyA') ||
-      this.keys.has('KeyS') ||
-      this.keys.has('KeyD') ||
-      this.keys.has('ArrowUp') ||
-      this.keys.has('ArrowDown') ||
-      this.keys.has('ArrowLeft') ||
-      this.keys.has('ArrowRight')
+      this.keys.has('KeyW') || this.keys.has('KeyA') ||
+      this.keys.has('KeyS') || this.keys.has('KeyD') ||
+      this.keys.has('ArrowUp') || this.keys.has('ArrowDown') ||
+      this.keys.has('ArrowLeft') || this.keys.has('ArrowRight')
     );
   }
 
   sample(): ControlInput {
-    let kx = 0;
-    let ky = 0;
+    let kx = 0; let ky = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) kx -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) kx += 1;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ky += 1;
@@ -129,10 +135,7 @@ export class InputController {
     let x = this.stickX + kx;
     let y = this.stickY + ky;
     const len = Math.hypot(x, y);
-    if (len > 1) {
-      x /= len;
-      y /= len;
-    }
+    if (len > 1) { x /= len; y /= len; }
 
     this.out.stickX = x;
     this.out.stickY = y;
@@ -146,5 +149,6 @@ export class InputController {
     window.removeEventListener('blur', this.clearAll);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.listeners.clear();
+    this.warpListeners.clear();
   }
 }

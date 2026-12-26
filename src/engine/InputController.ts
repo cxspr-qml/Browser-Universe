@@ -1,4 +1,4 @@
-import type { ControlInput } from '../sim/types';
+import type { ControlInput } from '../types/space';
 
 export type EngineToggleListener = (engineOn: boolean) => void;
 export type WarpRequestListener = () => void;
@@ -148,6 +148,7 @@ export class InputController {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.clearAll);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    this.clearAll();
     this.listeners.clear();
     this.warpListeners.clear();
   }

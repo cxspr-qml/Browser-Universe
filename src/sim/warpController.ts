@@ -1,5 +1,5 @@
-import { smoothstep } from '../engine/orbitMath';
-import type { WarpPhase, WarpSnapshot } from './types';
+import { smoothstep } from './math';
+import type { WarpPhase, WarpSnapshot } from '../types/space';
 
 export const WARP_DURATION = 3.0;
 export const WARP_SPOOL_END = 0.8;
@@ -18,7 +18,7 @@ export class WarpController {
     phase: 'idle',
     progress: 0,
     elapsed: 0,
-    fov: 62,
+    fov: 60,
     warpPulse: 0,
     streakStrength: 0,
     flashAlpha: 0,
@@ -26,6 +26,8 @@ export class WarpController {
     targetGy: 0,
     targetGz: 0,
   };
+
+  private readonly tickOut = { swapNow: false, snapshot: this.snapshot };
 
   isActive(): boolean {
     return this.phase !== 'idle';
@@ -35,7 +37,14 @@ export class WarpController {
     return this.phase;
   }
 
-  trigger(currentGx: number, currentGy: number, currentGz: number, yaw: number, pitch: number): boolean {
+  trigger(
+    currentGx: number,
+    currentGy: number,
+    currentGz: number,
+    yaw: number,
+    pitch: number,
+    baseFov = 60
+  ): boolean {
     if (this.phase !== 'idle') return false;
     // Step galactic coordinates in facing direction (guaranteed non-zero step)
     const fx = -Math.sin(yaw) * Math.cos(pitch);
@@ -52,7 +61,7 @@ export class WarpController {
     this.phase = 'spool';
     this.elapsed = 0;
     this.swapped = false;
-    this.syncSnapshot();
+    this.syncSnapshot(baseFov);
     return true;
   }
 
@@ -67,7 +76,8 @@ export class WarpController {
       this.snapshot.warpPulse = 0;
       this.snapshot.streakStrength = 0;
       this.snapshot.flashAlpha = 0;
-      return { swapNow: false, snapshot: this.snapshot };
+      this.tickOut.swapNow = false;
+      return this.tickOut;
     }
 
     this.elapsed += Math.min(Math.max(dt, 0), 0.05);
@@ -89,7 +99,8 @@ export class WarpController {
     }
 
     this.syncSnapshot(baseFov);
-    return { swapNow, snapshot: this.snapshot };
+    this.tickOut.swapNow = swapNow;
+    return this.tickOut;
   }
 
   private syncSnapshot(baseFov = 60): void {
@@ -126,10 +137,10 @@ export class WarpController {
       s.flashAlpha = Math.max(0, 1 - flashDist * flashDist) * 0.96;
     } else {
       const u = smoothstep(WARP_TUNNEL_END, WARP_DURATION, t);
-      s.fov = 98 + (62 - 98) * u;
+      s.fov = 98 + (baseFov - 98) * u;
       s.warpPulse = 1 - u;
-      s.streakStrength = (1 - u) * 0.85;
-      s.flashAlpha = Math.max(0, (1 - u * 2.5) * 0.22);
+      s.streakStrength = 1 - u;
+      s.flashAlpha = 0;
     }
   }
 }

@@ -3,59 +3,19 @@ import { CockpitFreeLook } from '../cockpit/cockpitFreeLook';
 import { SystemRenderer } from '../render/systemRenderer';
 import { WarpStreaks } from '../render/warpStreaks';
 import { bakeMilkyWaySky, type BakedSky } from '../shaders/milkyWay';
+import { SPACE_FAR, SPACE_NEAR } from '../sim/constants';
 import { createShipStateForSystem, stepFlightPhysics } from '../sim/flightPhysics';
 import { generateSystemFromCoords } from '../sim/systemGen';
-import type { ShipState, StarSystem, SystemArchetype } from '../sim/types';
 import { WarpController } from '../sim/warpController';
+import type { ShipState, StarSystem } from '../types/space';
 import { CockpitRig } from './CockpitRig';
+import {
+  buildStarDustField,
+  detectSoftwareGl,
+  readInitialArchetypeOverride,
+  type StarDustField,
+} from './engineHelpers';
 import { InputController } from './InputController';
-import { createStarDustMaterial } from './shaders/backdropShaders';
-
-function detectSoftwareGl(): boolean {
-  try {
-    const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const info = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(info);
-  } catch {
-    return false;
-  }
-}
-
-function buildStarDustField(): { points: THREE.Points; geo: THREE.BufferGeometry; mat: THREE.ShaderMaterial } {
-  const count = 340;
-  const box = 480;
-  const pos = new Float32Array(count * 3);
-  const size = new Float32Array(count);
-  const col = new Float32Array(count * 3);
-  let s = 1337;
-  const rand = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  for (let i = 0; i < count; i++) {
-    pos[i * 3] = (rand() - 0.5) * box; pos[i * 3 + 1] = (rand() - 0.5) * box; pos[i * 3 + 2] = (rand() - 0.5) * box;
-    size[i] = 1.1 + rand() * 2.3;
-    const warm = rand() > 0.62;
-    col[i * 3] = warm ? 1.0 : 0.72; col[i * 3 + 1] = warm ? 0.88 : 0.88; col[i * 3 + 2] = warm ? 0.68 : 1.0;
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
-  geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
-  const mat = createStarDustMaterial(box);
-  const points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
-  return { points, geo, mat };
-}
-
-function readInitialArchetypeOverride(): SystemArchetype | undefined {
-  try {
-    const p = new URLSearchParams(window.location.search).get('sys');
-    if (p === 'single' || p === 'binary' || p === 'blackhole') return p;
-  } catch { /* ignore */ }
-  return undefined;
-}
 
 export class UniverseEngine {
   readonly input: InputController;
@@ -67,7 +27,7 @@ export class UniverseEngine {
   private readonly spaceScene: THREE.Scene;
   private readonly spaceCamera: THREE.PerspectiveCamera;
   private readonly sky: BakedSky;
-  private readonly dust: ReturnType<typeof buildStarDustField>;
+  private readonly dust: StarDustField;
   private readonly sysRenderer: SystemRenderer;
   private readonly warpStreaks: WarpStreaks;
   private readonly warpCtrl = new WarpController();
@@ -78,7 +38,6 @@ export class UniverseEngine {
   private readonly unsubWarp: () => void;
   private readonly resizeObserver: ResizeObserver;
 
-  private readonly sunDir = new THREE.Vector3(-0.4, 0.2, -0.85).normalize();
   private readonly scratchQuat = new THREE.Quaternion();
   private readonly scratchLeadQuat = new THREE.Quaternion();
   private readonly scratchEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -118,9 +77,9 @@ export class UniverseEngine {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height, false);
 
-    // Pass 1: Space camera strictly near = 4.0, far = 45,000
+    // Space stage uses float64 camera-relative positioning with logarithmic horizon compression.
     this.spaceScene = new THREE.Scene();
-    this.spaceCamera = new THREE.PerspectiveCamera(this.baseFov, aspect, 4.0, 45000);
+    this.spaceCamera = new THREE.PerspectiveCamera(this.baseFov, aspect, SPACE_NEAR, SPACE_FAR);
     this.spaceCamera.position.set(0, 0, 0);
 
     this.sky = bakeMilkyWaySky(this.renderer);
@@ -132,18 +91,17 @@ export class UniverseEngine {
     this.warpStreaks = new WarpStreaks();
     this.spaceScene.add(this.warpStreaks.lines);
 
-    // Start in a dramatic single-star system (or ?sys=binary|blackhole)
     const initialOverride = readInitialArchetypeOverride();
     this.system = generateSystemFromCoords(14, -3, 8, initialOverride ?? 'single');
     this.state = createShipStateForSystem(this.system);
     this.sysRenderer.loadSystem(this.system, this.isHighEnd);
     this.applySkyRotation(this.system.gx, this.system.gy, this.system.gz);
 
-    // Pass 2: Single-piece watertight cockpit camera near = 0.08, far = 12.0
-    this.cockpit = new CockpitRig(aspect);
+    // Cockpit stage shares the baked Milky Way cubemap so reflections stay static-cost.
+    this.cockpit = new CockpitRig(aspect, this.sky.cubeTarget.texture);
 
     this.unsubWarp = this.input.onWarpRequest(() => {
-      if (this.warpCtrl.trigger(this.system.gx, this.system.gy, this.system.gz, this.state.yaw, this.state.pitch)) {
+      if (this.warpCtrl.trigger(this.system.gx, this.system.gy, this.system.gz, this.state.yaw, this.state.pitch, this.baseFov)) {
         this.input.setEngineOn(false);
         this.freeLook.recenter();
       }
@@ -173,7 +131,7 @@ export class UniverseEngine {
     this.state = createShipStateForSystem(this.system);
     this.sysRenderer.loadSystem(this.system, this.isHighEnd);
     this.applySkyRotation(gx, gy, gz);
-    this.freeLook.setLookAngles(0, 0);
+    this.freeLook.resetOrientation();
     stepFlightPhysics(this.state, this.input.sample(), this.system, 0, 0.016);
   }
 
@@ -200,7 +158,6 @@ export class UniverseEngine {
     const w = warpTick.snapshot;
     const s = this.state;
     this.freeLook.update(dt, this.input.isStickActive() || w.phase !== 'idle');
-    this.sunDir.set(s.starLightDirX, s.starLightDirY, s.starLightDirZ).normalize();
 
     if (Math.abs(this.spaceCamera.fov - w.fov) > 0.05) {
       this.spaceCamera.fov = w.fov;
@@ -217,11 +174,14 @@ export class UniverseEngine {
     this.spaceCamera.quaternion.copy(this.scratchQuat).multiply(this.freeLook.quat).multiply(this.scratchLeadQuat);
 
     this.dust.mat.uniforms.uOffset.value.set(s.posX, s.posY, s.posZ);
-    this.dust.mat.uniforms.uSpeedStretch.value = Math.min(1, s.speed / 1900 + w.streakStrength * 0.6);
+    const speedFactor = Math.min(1.0, Math.log1p(Math.max(0, s.speed) / 300) / Math.log1p(2000));
+    this.dust.mat.uniforms.uSpeedStretch.value = Math.min(1.0, speedFactor + w.streakStrength * 0.6);
 
-    this.sysRenderer.update(s.posX, s.posY, s.posZ, this.spaceCamera.quaternion, this.simTime, this.elapsed, dt);
+    const viewPxH = Math.max(1, this.renderer.domElement.height);
+    this.sysRenderer.update(s.posX, s.posY, s.posZ, this.spaceCamera.quaternion, this.simTime, this.elapsed, dt, viewPxH, w.fov);
     this.warpStreaks.update(w.streakStrength, this.spaceCamera.quaternion, this.elapsed);
-    this.cockpit.update(s, this.system, w, this.sunDir, this.freeLook.quat, this.elapsed, dt, forceScreen);
+    this.cockpit.updateEnvRotation(this.sky.mesh.quaternion, this.scratchQuat);
+    this.cockpit.update(s, this.system, w, this.freeLook.quat, dt, forceScreen);
   }
 
   private updateDataset(): void {
@@ -280,6 +240,7 @@ export class UniverseEngine {
   };
 
   dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     window.clearTimeout(this.timeoutId);

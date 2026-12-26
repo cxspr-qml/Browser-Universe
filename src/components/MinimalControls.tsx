@@ -6,6 +6,25 @@ interface MinimalControlsProps {
   input: InputController | null;
 }
 
+function safeSetPointerCapture(el: HTMLElement, pointerId: number): void {
+  try {
+    el.setPointerCapture?.(pointerId);
+  } catch {
+    // Synthetic pointer events have no active browser pointer ID.
+  }
+}
+
+function safeReleasePointerCapture(el: HTMLElement, pointerId: number): void {
+  if (!el.releasePointerCapture) return;
+  try {
+    if (!el.hasPointerCapture || el.hasPointerCapture(pointerId)) {
+      el.releasePointerCapture(pointerId);
+    }
+  } catch {
+    // Pointer capture may already have been cleared by the platform.
+  }
+}
+
 export function MinimalControls({ input }: MinimalControlsProps) {
   const [engineOn, setEngineOn] = useState(false);
   const stickBaseRef = useRef<HTMLDivElement | null>(null);
@@ -25,13 +44,14 @@ export function MinimalControls({ input }: MinimalControlsProps) {
     e.preventDefault();
     e.stopPropagation();
     inputRef.current?.addControlPointer(e.pointerId, false);
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
     inputRef.current?.toggleEngine();
     e.currentTarget.blur();
   };
 
   const handleEnginePointerEnd = (e: ReactPointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
+    safeReleasePointerCapture(e.currentTarget, e.pointerId);
     inputRef.current?.removeControlPointer(e.pointerId, false);
   };
 
@@ -39,13 +59,14 @@ export function MinimalControls({ input }: MinimalControlsProps) {
     e.preventDefault();
     e.stopPropagation();
     inputRef.current?.addControlPointer(e.pointerId, false);
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
     inputRef.current?.requestWarp();
     e.currentTarget.blur();
   };
 
   const handleWarpPointerEnd = (e: ReactPointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
+    safeReleasePointerCapture(e.currentTarget, e.pointerId);
     inputRef.current?.removeControlPointer(e.pointerId, false);
   };
 
@@ -81,7 +102,7 @@ export function MinimalControls({ input }: MinimalControlsProps) {
     stickMaxRadiusRef.current = Math.max(28, rect.width * 0.34);
     stickPointerIdRef.current = e.pointerId;
     inputRef.current?.addControlPointer(e.pointerId, true);
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
     updateStickFromEvent(e.clientX, e.clientY);
     e.currentTarget.blur();
   };
@@ -95,7 +116,7 @@ export function MinimalControls({ input }: MinimalControlsProps) {
   const handleStickPointerEnd = (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (stickPointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
-    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    safeReleasePointerCapture(e.currentTarget, e.pointerId);
     resetStick(e.pointerId);
   };
 
@@ -116,6 +137,7 @@ export function MinimalControls({ input }: MinimalControlsProps) {
           onPointerDown={handleEnginePointerDown}
           onPointerUp={handleEnginePointerEnd}
           onPointerCancel={handleEnginePointerEnd}
+          onLostPointerCapture={handleEnginePointerEnd}
           onClick={(e) => { if (e.detail === 0) inputRef.current?.toggleEngine(); }}
           className={`pointer-events-auto flex h-12 w-[164px] touch-none select-none items-center justify-center rounded-full border-2 px-5 text-xs font-bold tracking-wider transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 sm:h-14 sm:w-[148px] sm:text-sm ${
             engineOn
@@ -132,6 +154,7 @@ export function MinimalControls({ input }: MinimalControlsProps) {
           onPointerDown={handleWarpPointerDown}
           onPointerUp={handleWarpPointerEnd}
           onPointerCancel={handleWarpPointerEnd}
+          onLostPointerCapture={handleWarpPointerEnd}
           onClick={(e) => { if (e.detail === 0) inputRef.current?.requestWarp(); }}
           className="pointer-events-auto flex h-[40px] w-[164px] touch-none select-none items-center justify-center rounded-full border-2 border-[#3ce3f0]/65 bg-slate-950/78 px-4 text-xs font-bold tracking-[0.18em] text-[#3ce3f0] transition-colors duration-150 hover:border-[#3ce3f0] hover:bg-[#3ce3f0]/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3ce3f0] sm:h-14 sm:w-[116px] sm:text-sm"
         >
@@ -150,7 +173,7 @@ export function MinimalControls({ input }: MinimalControlsProps) {
         />
         <button
           type="button"
-          aria-label="Toggle Stick"
+          aria-label="Flight Stick"
           onPointerDown={handleStickPointerDown}
           onPointerMove={handleStickPointerMove}
           onPointerUp={handleStickPointerEnd}

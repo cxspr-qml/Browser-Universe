@@ -1,21 +1,23 @@
 import * as THREE from 'three';
-import { createCoronaSpriteMaterial, createProminenceMaterial, createStarSurfaceMaterial } from '../shaders/starShaders';
+import { createCoronalVeilMaterial, createProminenceMaterial, createStarSurfaceMaterial } from '../shaders/starShaders';
 import { createAccretionDiscMaterial, createAntiAliasedRingMaterial, createBlackHoleCoreMaterial, createDualPlanetMaterial } from '../shaders/systemShaders';
 import { BELT_MAX_DESKTOP, BELT_MAX_MOBILE } from '../sim/constants';
 import { smoothstep } from '../sim/math';
-import type { BlackHoleBody, MoonBody, PlanetBody, StarBody, StarSystem, Vec3d } from '../types/space';
+import type { MoonBody, PlanetBody, StarBody, StarSystem, Vec3d } from '../types/space';
 import { createAsteroidGeometry, createAsteroidMaterial } from './asteroidField';
 import { createAtmosphereMaterial } from './atmosphereShader';
 import { FrostBelt } from './frostBelt';
 import { compressWorldToCamera, type CompressedPoint } from './horizonCompress';
+import { PlanetGlints } from './planetGlints';
 
 const BH_LIGHT_FALLBACK: [number, number, number] = [1.0, 0.78, 0.48];
 const ZERO_LIGHT: [number, number, number] = [0, 0, 0];
+const NEAR_ANG_SIN = 0.061; // sin(3.5 deg): upgrade only the single hero body above this angular radius.
 
 interface StarNode {
   body: StarBody; group: THREE.Group; surface: THREE.Mesh;
   surfaceMat: THREE.ShaderMaterial; promMat: THREE.ShaderMaterial;
-  coronaInner: THREE.Mesh; coronaOuter: THREE.Mesh;
+  veil: THREE.Mesh; veilMat: THREE.ShaderMaterial;
 }
 interface MoonNode { body: MoonBody; mesh: THREE.Mesh; mat: THREE.ShaderMaterial; }
 interface PlanetNode {
@@ -25,20 +27,28 @@ interface PlanetNode {
 }
 
 function writeUnitDir(fx: number, fy: number, fz: number, tx: number, ty: number, tz: number, out: THREE.Vector3): void {
-  const dx = tx - fx;
-  const dy = ty - fy;
-  const dz = tz - fz;
+  const dx = tx - fx, dy = ty - fy, dz = tz - fz;
   const len = Math.hypot(dx, dy, dz);
   if (len > 1e-4) out.set(dx / len, dy / len, dz / len);
   else out.set(0, 1, 0);
 }
 
+function applyStarLight(
+  u: Record<string, THREE.IUniform>, dA: THREE.Vector3, cA: [number, number, number], dB: THREE.Vector3, cB: [number, number, number]
+): void {
+  u.uStarADir.value.copy(dA); u.uStarAColor.value.setRGB(cA[0], cA[1], cA[2]);
+  u.uStarBDir.value.copy(dB); u.uStarBColor.value.setRGB(cB[0], cB[1], cB[2]);
+}
+
 export class SystemRenderer {
   readonly root = new THREE.Group();
   private readonly sphereGeo = new THREE.SphereGeometry(1, 32, 24);
+  private nearSphereGeo = new THREE.SphereGeometry(1, 64, 48);
+  private nearIsHighEnd = false;
   private readonly quadGeo = new THREE.PlaneGeometry(2, 2);
   private readonly asteroidGeo = createAsteroidGeometry();
   private readonly asteroidMat = createAsteroidMaterial(new THREE.Vector3(0, 1, 0));
+  private readonly glints = new PlanetGlints();
 
   private system: StarSystem | null = null;
   private starNodes: StarNode[] = [];
@@ -47,6 +57,10 @@ export class SystemRenderer {
   private bhDiscMat: THREE.ShaderMaterial | null = null;
   private belt: FrostBelt | null = null;
   private disposables: { dispose: () => void }[] = [];
+  private exposure = 1.0;
+  private veilStrength = 0.25;
+  private magLimit = 6.5;
+  private activeNearMesh: THREE.Mesh | null = null;
 
   private readonly cp: CompressedPoint = { rx: 0, ry: 0, rz: 0, trueDist: 1, renderDist: 1, scale: 1 };
   private readonly wpA: Vec3d = { x: 0, y: 0, z: 0 };
@@ -59,48 +73,41 @@ export class SystemRenderer {
   loadSystem(sys: StarSystem, isHighEnd = false): void {
     this.clearSystem();
     this.system = sys;
+    if (isHighEnd !== this.nearIsHighEnd) {
+      this.nearSphereGeo.dispose();
+      this.nearSphereGeo = isHighEnd ? new THREE.SphereGeometry(1, 96, 64) : new THREE.SphereGeometry(1, 64, 48);
+      this.nearIsHighEnd = isHighEnd;
+    }
 
     for (let i = 0; i < sys.stars.length; i++) {
-      const s = sys.stars[i];
-      const group = new THREE.Group();
-      const surfaceMat = createStarSurfaceMaterial(s);
+      const s = sys.stars[i], group = new THREE.Group();
+      const surfaceMat = createStarSurfaceMaterial(s), promMat = createProminenceMaterial(s);
+      const veilMat = createCoronalVeilMaterial(s.coreColor, s.coronaColor, this.veilStrength);
+      surfaceMat.uniforms.uExposure.value = this.exposure;
+      promMat.uniforms.uExposure.value = this.exposure;
+      veilMat.uniforms.uExposure.value = this.exposure;
       const surface = new THREE.Mesh(this.sphereGeo, surfaceMat);
-      const promMat = createProminenceMaterial(s);
-      const prom = new THREE.Mesh(this.sphereGeo, promMat);
-      prom.scale.setScalar(1.07); prom.renderOrder = 1;
-      const cInMat = createCoronaSpriteMaterial(s.coreColor, s.coronaColor, 0.28, 0.72);
-      const cIn = new THREE.Mesh(this.quadGeo, cInMat);
-      cIn.scale.setScalar(3.3); cIn.renderOrder = 2;
-      const cOutMat = createCoronaSpriteMaterial(s.coreColor, s.coronaColor, 0.90, 0.44);
-      const cOut = new THREE.Mesh(this.quadGeo, cOutMat);
-      cOut.scale.setScalar(5.8); cOut.renderOrder = 3;
-      group.add(surface, prom, cIn, cOut);
-      this.root.add(group);
-      this.disposables.push(surfaceMat, promMat, cInMat, cOutMat);
-      this.starNodes.push({ body: s, group, surface, surfaceMat, promMat, coronaInner: cIn, coronaOuter: cOut });
+      const prom = new THREE.Mesh(this.sphereGeo, promMat); prom.scale.setScalar(1.045); prom.renderOrder = 1;
+      const veil = new THREE.Mesh(this.quadGeo, veilMat); veil.scale.setScalar(4.8); veil.renderOrder = 2;
+      group.add(surface, prom, veil); this.root.add(group);
+      this.disposables.push(surfaceMat, promMat, veilMat);
+      this.starNodes.push({ body: s, group, surface, surfaceMat, promMat, veil, veilMat });
     }
 
     if (sys.blackHole) {
-      const bh: BlackHoleBody = sys.blackHole;
-      const g = new THREE.Group();
-      const coreMat = createBlackHoleCoreMaterial();
-      const core = new THREE.Mesh(this.sphereGeo, coreMat);
-      core.renderOrder = 1;
+      const bh = sys.blackHole, g = new THREE.Group(), coreMat = createBlackHoleCoreMaterial();
+      const core = new THREE.Mesh(this.sphereGeo, coreMat); core.renderOrder = 1;
       const discGeo = new THREE.RingGeometry(bh.discInnerR / bh.radius, bh.discOuterR / bh.radius, 72, 1);
-      const discMat = createAccretionDiscMaterial(bh);
+      const discMat = createAccretionDiscMaterial(bh); discMat.uniforms.uExposure.value = this.exposure;
       const disc = new THREE.Mesh(discGeo, discMat);
       disc.rotation.set(Math.PI * 0.5 - bh.tiltX, 0, bh.tiltZ); disc.renderOrder = 2;
-      g.add(core, disc);
-      this.root.add(g);
-      this.bhGroup = g; this.bhDiscMat = discMat;
+      g.add(core, disc); this.root.add(g); this.bhGroup = g; this.bhDiscMat = discMat;
       this.disposables.push(coreMat, discGeo, discMat);
     }
 
     for (let i = 0; i < sys.planets.length; i++) {
-      const p = sys.planets[i];
-      const group = new THREE.Group();
-      group.rotation.z = p.axialTilt;
-      const mat = createDualPlanetMaterial(p, false);
+      const p = sys.planets[i], group = new THREE.Group(); group.rotation.z = p.axialTilt;
+      const mat = createDualPlanetMaterial(p, false); mat.uniforms.uExposure.value = this.exposure;
       const surface = new THREE.Mesh(this.sphereGeo, mat);
       const atmoMat = createAtmosphereMaterial({ atmoColor: p.atmoColor, atmoIntensity: p.atmoIntensity }, this.starADir);
       const atmo = new THREE.Mesh(this.sphereGeo, atmoMat);
@@ -110,31 +117,44 @@ export class SystemRenderer {
       let ringMat: THREE.ShaderMaterial | null = null;
       if (p.ring) {
         const ringGeo = new THREE.RingGeometry(p.ring.innerScale, p.ring.outerScale, 72, 1);
-        ringMat = createAntiAliasedRingMaterial(p.ring, p.radius);
+        ringMat = createAntiAliasedRingMaterial(p.ring, p.radius); ringMat.uniforms.uExposure.value = this.exposure;
         const ringMesh = new THREE.Mesh(ringGeo, ringMat);
         ringMesh.rotation.set(p.ring.tiltX, 0, p.ring.tiltZ); ringMesh.renderOrder = 2;
-        group.add(ringMesh);
-        this.disposables.push(ringGeo, ringMat);
+        group.add(ringMesh); this.disposables.push(ringGeo, ringMat);
       }
 
       const moons: MoonNode[] = [];
       for (let m = 0; m < p.moons.length; m++) {
-        const mb = p.moons[m];
-        const mMat = createDualPlanetMaterial(mb, true);
+        const mb = p.moons[m], mMat = createDualPlanetMaterial(mb, true);
+        mMat.uniforms.uExposure.value = this.exposure;
         const mMesh = new THREE.Mesh(this.sphereGeo, mMat);
-        this.root.add(mMesh);
-        this.disposables.push(mMat);
+        this.root.add(mMesh); this.disposables.push(mMat);
         moons.push({ body: mb, mesh: mMesh, mat: mMat });
       }
-      this.root.add(group);
-      this.disposables.push(mat, atmoMat);
+      this.root.add(group); this.disposables.push(mat, atmoMat);
       this.planetNodes.push({ body: p, group, surface, mat, atmoMat, ringMat, moons });
     }
 
+    this.glints.init(sys.planets.length); this.root.add(this.glints.points);
     const beltCount = Math.min(isHighEnd ? BELT_MAX_DESKTOP : BELT_MAX_MOBILE, sys.belt.count);
     this.belt = new FrostBelt(sys.belt, this.asteroidGeo, this.asteroidMat, beltCount);
-    this.root.add(this.belt.mesh);
-    this.disposables.push(this.belt);
+    this.root.add(this.belt.mesh); this.disposables.push(this.belt);
+  }
+
+  setExposure(exposure: number, veilStrength: number, magLimit: number): void {
+    this.exposure = exposure; this.veilStrength = veilStrength; this.magLimit = magLimit;
+    for (let i = 0; i < this.starNodes.length; i++) {
+      const sn = this.starNodes[i];
+      sn.surfaceMat.uniforms.uExposure.value = exposure; sn.promMat.uniforms.uExposure.value = exposure;
+      sn.veilMat.uniforms.uExposure.value = exposure; sn.veilMat.uniforms.uVeilStrength.value = veilStrength;
+    }
+    if (this.bhDiscMat) this.bhDiscMat.uniforms.uExposure.value = exposure;
+    for (let i = 0; i < this.planetNodes.length; i++) {
+      const pn = this.planetNodes[i];
+      pn.mat.uniforms.uExposure.value = exposure;
+      if (pn.ringMat) pn.ringMat.uniforms.uExposure.value = exposure;
+      for (let m = 0; m < pn.moons.length; m++) pn.moons[m].mat.uniforms.uExposure.value = exposure;
+    }
   }
 
   update(
@@ -143,24 +163,24 @@ export class SystemRenderer {
   ): void {
     const sys = this.system;
     if (!sys) return;
-
+    const tWrap = elapsed % 1000;
     this.starAWorld.x = 0; this.starAWorld.y = 0; this.starAWorld.z = 0;
     this.starBWorld.x = 0; this.starBWorld.y = 0; this.starBWorld.z = 0;
+    let bestNearMesh: THREE.Mesh | null = null;
+    let bestAng = NEAR_ANG_SIN;
 
     for (let i = 0; i < this.starNodes.length; i++) {
-      const sn = this.starNodes[i];
-      sn.body.getPosition(simTime, this.wpA);
+      const sn = this.starNodes[i]; sn.body.getPosition(simTime, this.wpA);
       if (i === 0) { this.starAWorld.x = this.wpA.x; this.starAWorld.y = this.wpA.y; this.starAWorld.z = this.wpA.z; }
       else if (i === 1) { this.starBWorld.x = this.wpA.x; this.starBWorld.y = this.wpA.y; this.starBWorld.z = this.wpA.z; }
       compressWorldToCamera(this.wpA.x, this.wpA.y, this.wpA.z, camX, camY, camZ, this.cp);
-      sn.group.position.set(this.cp.rx, this.cp.ry, this.cp.rz);
-      sn.group.scale.setScalar(sn.body.radius * this.cp.scale);
-      // Spin photosphere only so corona billboards stay aligned with the camera.
+      const sDist = Math.max(1, this.cp.trueDist), sAng = sn.body.radius / sDist;
+      const altR = Math.max(0, (sDist - sn.body.radius) / Math.max(1, sn.body.radius));
+      if (sAng > bestAng) { bestAng = sAng; bestNearMesh = sn.surface; }
+      sn.group.position.set(this.cp.rx, this.cp.ry, this.cp.rz); sn.group.scale.setScalar(sn.body.radius * this.cp.scale);
       sn.surface.rotation.y += sn.body.spinSpeed * dt;
-      sn.surfaceMat.uniforms.uTime.value = elapsed;
-      sn.promMat.uniforms.uTime.value = elapsed;
-      sn.coronaInner.quaternion.copy(camQuat);
-      sn.coronaOuter.quaternion.copy(camQuat);
+      sn.surfaceMat.uniforms.uTime.value = tWrap; sn.surfaceMat.uniforms.uAltBlend.value = 1 - smoothstep(0.55, 6.0, altR);
+      sn.promMat.uniforms.uTime.value = tWrap; sn.veil.quaternion.copy(camQuat);
     }
 
     if (sys.blackHole && this.bhGroup && this.bhDiscMat) {
@@ -169,72 +189,83 @@ export class SystemRenderer {
       compressWorldToCamera(this.wpA.x, this.wpA.y, this.wpA.z, camX, camY, camZ, this.cp);
       this.bhGroup.position.set(this.cp.rx, this.cp.ry, this.cp.rz);
       this.bhGroup.scale.setScalar(sys.blackHole.radius * this.cp.scale);
-      this.bhDiscMat.uniforms.uTime.value = elapsed;
+      this.bhDiscMat.uniforms.uTime.value = tWrap;
     }
 
     const starACol: [number, number, number] = sys.stars[0]?.lightColor ?? BH_LIGHT_FALLBACK;
     const hasStarB = sys.stars.length > 1;
     const starBCol: [number, number, number] = hasStarB ? sys.stars[1].lightColor : ZERO_LIGHT;
     const pxScale = (viewportHeight * 0.5) / Math.max(1e-4, Math.tan((fovDeg * Math.PI) / 360));
+    let glintCount = 0;
 
     for (let i = 0; i < this.planetNodes.length; i++) {
-      const pn = this.planetNodes[i];
-      pn.body.getPosition(simTime, this.wpA);
+      const pn = this.planetNodes[i]; pn.body.getPosition(simTime, this.wpA);
       compressWorldToCamera(this.wpA.x, this.wpA.y, this.wpA.z, camX, camY, camZ, this.cp);
       const { rx: pRx, ry: pRy, rz: pRz, scale: pScale, trueDist: pDist } = this.cp;
+      const pAng = pn.body.radius / Math.max(1, pDist);
+      if (pAng > bestAng || (pDist <= pn.body.soiRadius && bestNearMesh !== pn.surface && pAng > bestAng * 0.5)) {
+        bestAng = Math.max(bestAng, pAng); bestNearMesh = pn.surface;
+      }
 
-      // Compute light directions in uncompressed float64 space so terminators stay exact at AU scale.
+      // Compute light directions in float64 space so terminators stay exact at AU scale.
       writeUnitDir(this.wpA.x, this.wpA.y, this.wpA.z, this.starAWorld.x, this.starAWorld.y, this.starAWorld.z, this.starADir);
       if (hasStarB) writeUnitDir(this.wpA.x, this.wpA.y, this.wpA.z, this.starBWorld.x, this.starBWorld.y, this.starBWorld.z, this.starBDir);
       else this.starBDir.set(0, 1, 0);
 
-      pn.group.position.set(pRx, pRy, pRz);
-      pn.group.scale.setScalar(pn.body.radius * pScale);
-      pn.surface.rotation.y += pn.body.spinSpeed * dt;
-      pn.mat.uniforms.uTime.value = elapsed;
-      pn.mat.uniforms.uStarADir.value.copy(this.starADir);
-      pn.mat.uniforms.uStarAColor.value.setRGB(starACol[0], starACol[1], starACol[2]);
-      pn.mat.uniforms.uStarBDir.value.copy(this.starBDir);
-      pn.mat.uniforms.uStarBColor.value.setRGB(starBCol[0], starBCol[1], starBCol[2]);
-
+      pn.group.position.set(pRx, pRy, pRz); pn.group.scale.setScalar(pn.body.radius * pScale);
+      pn.surface.rotation.y += pn.body.spinSpeed * dt; pn.mat.uniforms.uTime.value = tWrap;
+      applyStarLight(pn.mat.uniforms, this.starADir, starACol, this.starBDir, starBCol);
       pn.atmoMat.uniforms.uSunDir.value.copy(this.starADir);
-      pn.atmoMat.uniforms.uFade.value = smoothstep(0.5, 1.5, (pn.body.radius / Math.max(1, pDist)) * pxScale);
+      pn.atmoMat.uniforms.uFade.value = smoothstep(0.5, 1.5, pAng * pxScale);
+
+      const angDiamPx = pAng * 2 * pxScale;
+      if (angDiamPx < 2.2) {
+        const invR = 1 / Math.max(1e-4, Math.hypot(pRx, pRy, pRz));
+        const phase = Math.max(0.14, 0.5 - 0.5 * (this.starADir.x * pRx + this.starADir.y * pRy + this.starADir.z * pRz) * invR);
+        const fade = 1 - smoothstep(1.0, 2.2, angDiamPx);
+        const c = pn.body.primaryColor;
+        this.glints.setGlint(
+          glintCount++, pRx, pRy, pRz,
+          Math.min(1, c[0] * (0.65 + 0.55 * starACol[0])), Math.min(1, c[1] * (0.65 + 0.55 * starACol[1])),
+          Math.min(1, c[2] * (0.65 + 0.55 * starACol[2])), 2.0 + 1.8 * phase, fade * phase * 0.92
+        );
+      }
 
       if (pn.ringMat) {
         pn.ringMat.uniforms.uPlanetR.value = pn.body.radius * pScale;
         pn.ringMat.uniforms.uPlanetCenter.value.set(pRx, pRy, pRz);
-        pn.ringMat.uniforms.uStarADir.value.copy(this.starADir);
-        pn.ringMat.uniforms.uStarAColor.value.setRGB(starACol[0], starACol[1], starACol[2]);
-        pn.ringMat.uniforms.uStarBDir.value.copy(this.starBDir);
-        pn.ringMat.uniforms.uStarBColor.value.setRGB(starBCol[0], starBCol[1], starBCol[2]);
+        applyStarLight(pn.ringMat.uniforms, this.starADir, starACol, this.starBDir, starBCol);
       }
 
-      // Cluster-scale moons with the parent planet's compression factor so they never clip rings or surface.
+      // Cluster-scale moons with the parent planet's compression factor so they never clip rings.
       for (let m = 0; m < pn.moons.length; m++) {
-        const mn = pn.moons[m];
-        mn.body.getPosition(simTime, this.wpB);
+        const mn = pn.moons[m]; mn.body.getPosition(simTime, this.wpB);
         mn.mesh.position.set(pRx + (this.wpB.x - this.wpA.x) * pScale, pRy + (this.wpB.y - this.wpA.y) * pScale, pRz + (this.wpB.z - this.wpA.z) * pScale);
         mn.mesh.scale.setScalar(mn.body.radius * pScale);
-        mn.mat.uniforms.uStarADir.value.copy(this.starADir);
-        mn.mat.uniforms.uStarAColor.value.setRGB(starACol[0], starACol[1], starACol[2]);
-        mn.mat.uniforms.uStarBDir.value.copy(this.starBDir);
-        mn.mat.uniforms.uStarBColor.value.setRGB(starBCol[0], starBCol[1], starBCol[2]);
+        applyStarLight(mn.mat.uniforms, this.starADir, starACol, this.starBDir, starBCol);
       }
     }
 
+    if (this.activeNearMesh !== bestNearMesh) {
+      if (this.activeNearMesh) this.activeNearMesh.geometry = this.sphereGeo;
+      if (bestNearMesh) bestNearMesh.geometry = this.nearSphereGeo;
+      this.activeNearMesh = bestNearMesh;
+    }
+    this.glints.finalize(glintCount, smoothstep(0.6, 5.2, this.magLimit));
     if (this.belt) this.belt.update(camX, camY, camZ, simTime, starACol);
   }
 
   clearSystem(): void {
+    if (this.activeNearMesh) { this.activeNearMesh.geometry = this.sphereGeo; this.activeNearMesh = null; }
     while (this.root.children.length > 0) this.root.remove(this.root.children[0]);
     for (let i = 0; i < this.disposables.length; i++) this.disposables[i].dispose();
-    this.disposables = []; this.starNodes = []; this.planetNodes = [];
+    this.glints.finalize(0, 1); this.disposables = []; this.starNodes = []; this.planetNodes = [];
     this.bhGroup = null; this.bhDiscMat = null; this.belt = null; this.system = null;
   }
 
   dispose(): void {
-    this.clearSystem();
-    this.sphereGeo.dispose(); this.quadGeo.dispose();
+    this.clearSystem(); this.glints.dispose();
+    this.sphereGeo.dispose(); this.nearSphereGeo.dispose(); this.quadGeo.dispose();
     this.asteroidGeo.dispose(); this.asteroidMat.dispose();
   }
 }

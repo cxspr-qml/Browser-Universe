@@ -1,74 +1,79 @@
 import * as THREE from 'three';
-import { SHARED_NOISE_GLSL } from '../engine/shaders/glslNoise';
 import type { StarBody } from '../types/space';
 
-type StarShaderDef = Pick<StarBody, 'coreColor' | 'coronaColor' | 'seed'>;
+export { createStarSurfaceMaterial, getStarSurfacePreset } from './starSurface';
+export type { StarSurfaceDef, StarSurfacePreset } from './starSurface';
 
-const STAR_VERT = /* glsl */ `
+type ProminenceDef = Pick<StarBody, 'coreColor' | 'coronaColor' | 'seed'>;
+
+const PROMINENCE_VERT = /* glsl */ `
 precision highp float;
-varying vec3 vObjPos;
-varying vec3 vNormal;
-varying vec3 vViewDir;
+varying highp vec3 vUnitPos;
+varying highp vec3 vNormal;
+varying highp vec3 vViewDir;
 
 void main() {
-  vObjPos = normalize(position);
+  vUnitPos = normalize(position);
   vec4 wp = modelMatrix * vec4(position, 1.0);
-  vNormal = normalize(mat3(modelMatrix) * normal);
-  vViewDir = normalize(cameraPosition - wp.xyz);
+  vec3 wn = mat3(modelMatrix) * normal;
+  float nLen = length(wn);
+  vNormal = nLen > 1e-5 ? wn / nLen : vec3(0.0, 1.0, 0.0);
+  vec3 vd = cameraPosition - wp.xyz;
+  float vLen = length(vd);
+  vViewDir = vLen > 1e-5 ? vd / vLen : vec3(0.0, 0.0, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
 
-const STAR_FRAG = /* glsl */ `
-${SHARED_NOISE_GLSL}
-uniform vec3 uCoreColor;
-uniform vec3 uCoronaColor;
-uniform float uTime;
-uniform float uSeed;
-varying vec3 vObjPos;
-varying vec3 vNormal;
-varying vec3 vViewDir;
-
-void main() {
-  vec3 p = vObjPos;
-  vec3 n = normalize(vNormal);
-  vec3 v = normalize(vViewDir);
-
-  float flow = fbm(p * 3.8 + vec3(uTime * 0.08, -uTime * 0.05, uTime * 0.06) + uSeed);
-  float cells = fbm(p * 9.5 + vec3(flow * 1.4) - uTime * 0.12 + uSeed * 0.3);
-  float gran = clamp(flow * 0.55 + cells * 0.45, 0.0, 1.0);
-
-  float ndotv = clamp(dot(n, v), 0.0, 1.0);
-  float limb = pow(1.0 - ndotv, 1.9);
-  vec3 hotCore = mix(uCoronaColor, uCoreColor, smoothstep(0.18, 0.72, gran));
-  vec3 whiteHot = mix(hotCore, vec3(1.0), smoothstep(0.68, 0.96, gran) * 0.52);
-  vec3 col = mix(whiteHot * 1.08, uCoronaColor * 1.25, limb * 0.78);
-  gl_FragColor = vec4(col, 1.0);
-}
-`;
-
 const PROMINENCE_FRAG = /* glsl */ `
-${SHARED_NOISE_GLSL}
+precision mediump float;
+
 uniform vec3 uCoronaColor;
 uniform vec3 uCoreColor;
 uniform float uTime;
 uniform float uSeed;
-varying vec3 vObjPos;
-varying vec3 vNormal;
-varying vec3 vViewDir;
+uniform float uExposure;
+
+varying highp vec3 vUnitPos;
+varying highp vec3 vNormal;
+varying highp vec3 vViewDir;
+
+highp float hash31(highp vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float vnoise3(highp vec3 x) {
+  highp vec3 i = floor(x);
+  highp vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  float fx = float(f.x);
+  float fy = float(f.y);
+  float fz = float(f.z);
+  float x00 = mix(float(hash31(i)), float(hash31(i + vec3(1.0, 0.0, 0.0))), fx);
+  float x10 = mix(float(hash31(i + vec3(0.0, 1.0, 0.0))), float(hash31(i + vec3(1.0, 1.0, 0.0))), fx);
+  float x01 = mix(float(hash31(i + vec3(0.0, 0.0, 1.0))), float(hash31(i + vec3(1.0, 0.0, 1.0))), fx);
+  float x11 = mix(float(hash31(i + vec3(0.0, 1.0, 1.0))), float(hash31(i + vec3(1.0, 1.0, 1.0))), fx);
+  return mix(mix(x00, x10, fy), mix(x01, x11, fy), fz);
+}
+
+vec3 acesFilm(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
 
 void main() {
-  vec3 n = normalize(vNormal);
-  vec3 v = normalize(vViewDir);
-  float rim = pow(clamp(dot(-n, v), 0.0, 1.0), 3.6);
-  float flare = 0.65 + 0.55 * fbm(vObjPos * 5.2 + vec3(uTime * 0.25, -uTime * 0.18, 0.0) + uSeed);
-  float alpha = rim * flare * 0.85;
-  vec3 col = mix(uCoronaColor, uCoreColor, rim * 0.55) * 1.35;
-  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
+  highp float ndotv = clamp(dot(-normalize(vNormal), normalize(vViewDir)), 0.0, 1.0);
+  float rim2 = float(ndotv) * float(ndotv);
+  float rim = rim2 * rim2;
+  float flare = 0.60 + 0.55 * vnoise3(vUnitPos * 4.8 + vec3(uTime * 0.22, -uTime * 0.16, uSeed));
+  float alpha = clamp(rim * flare * 0.78, 0.0, 0.90);
+  vec3 col = mix(uCoronaColor, uCoreColor, rim * 0.48) * 1.25;
+  gl_FragColor = vec4(acesFilm(col * uExposure) * alpha, alpha);
 }
 `;
 
-const SPRITE_VERT = /* glsl */ `
+const VEIL_VERT = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
 void main() {
@@ -77,52 +82,53 @@ void main() {
 }
 `;
 
-const CORONA_FRAG = /* glsl */ `
-precision highp float;
-uniform vec3 uCoronaColor;
+// Single-pass Stiles-Holladay 1/(theta^2 + eps) coronal glare veil with smooth zero edge fade.
+const VEIL_FRAG = /* glsl */ `
+precision mediump float;
+
 uniform vec3 uCoreColor;
-uniform float uSpikeStrength;
-uniform float uOpacity;
+uniform vec3 uCoronaColor;
+uniform float uVeilStrength;
+uniform float uExposure;
+uniform float uEps;
+
 varying vec2 vUv;
+
+vec3 acesFilm(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
 
 void main() {
   vec2 p = (vUv - 0.5) * 2.0;
-  float r = length(p);
-  float angle = atan(p.y, p.x);
+  float r2 = dot(p, p);
+  float r = sqrt(r2);
 
-  float glow = exp(-r * r * 5.2) * 0.95 + exp(-r * 3.0) * 0.45;
-  float spikes = (pow(abs(cos(angle * 2.0)), 18.0) + pow(abs(sin(angle * 2.0)), 18.0)) * exp(-r * 2.8) * uSpikeStrength;
-  float outerFade = 1.0 - smoothstep(0.65, 1.0, r);
+  float raw = uEps / (r2 + uEps);
+  float edgeBase = uEps / (1.0 + uEps);
+  float invSq = max(0.0, (raw - edgeBase) / max(0.001, 1.0 - edgeBase));
 
-  float energy = (glow + spikes) * outerFade * uOpacity;
-  vec3 col = mix(uCoronaColor, uCoreColor, clamp(exp(-r * 3.2), 0.0, 1.0));
-  gl_FragColor = vec4(col * energy, clamp(energy, 0.0, 1.0));
+  // Taper to exact zero before the quad border to avoid any square clip boundary.
+  float outerFade = 1.0 - smoothstep(0.56, 0.99, r);
+  outerFade = outerFade * outerFade;
+
+  float energy = invSq * outerFade * (0.24 + uVeilStrength * 0.95);
+  vec3 tint = mix(uCoronaColor, uCoreColor, clamp(invSq * 0.90, 0.0, 1.0));
+  vec3 col = acesFilm(tint * energy * (0.85 + 0.35 * uExposure));
+  gl_FragColor = vec4(col, clamp(energy, 0.0, 1.0));
 }
 `;
 
-export function createStarSurfaceMaterial(def: StarShaderDef): THREE.ShaderMaterial {
+export function createProminenceMaterial(def: ProminenceDef): THREE.ShaderMaterial {
+  const wrappedSeed = ((def.seed % 19) + 19) % 19;
   return new THREE.ShaderMaterial({
     uniforms: {
       uCoreColor: { value: new THREE.Color(def.coreColor[0], def.coreColor[1], def.coreColor[2]) },
       uCoronaColor: { value: new THREE.Color(def.coronaColor[0], def.coronaColor[1], def.coronaColor[2]) },
       uTime: { value: 0 },
-      uSeed: { value: def.seed },
+      uSeed: { value: wrappedSeed },
+      uExposure: { value: 1.0 },
     },
-    vertexShader: STAR_VERT,
-    fragmentShader: STAR_FRAG,
-    side: THREE.FrontSide,
-  });
-}
-
-export function createProminenceMaterial(def: StarShaderDef): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uCoreColor: { value: new THREE.Color(def.coreColor[0], def.coreColor[1], def.coreColor[2]) },
-      uCoronaColor: { value: new THREE.Color(def.coronaColor[0], def.coronaColor[1], def.coronaColor[2]) },
-      uTime: { value: 0 },
-      uSeed: { value: def.seed },
-    },
-    vertexShader: STAR_VERT,
+    vertexShader: PROMINENCE_VERT,
     fragmentShader: PROMINENCE_FRAG,
     side: THREE.BackSide,
     transparent: true,
@@ -131,21 +137,22 @@ export function createProminenceMaterial(def: StarShaderDef): THREE.ShaderMateri
   });
 }
 
-export function createCoronaSpriteMaterial(
+export function createCoronalVeilMaterial(
   coreColor: [number, number, number],
   coronaColor: [number, number, number],
-  spikeStrength: number,
-  opacity: number
+  veilStrength = 0.25,
+  eps = 0.048
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uCoreColor: { value: new THREE.Color(coreColor[0], coreColor[1], coreColor[2]) },
       uCoronaColor: { value: new THREE.Color(coronaColor[0], coronaColor[1], coronaColor[2]) },
-      uSpikeStrength: { value: spikeStrength },
-      uOpacity: { value: opacity },
+      uVeilStrength: { value: veilStrength },
+      uExposure: { value: 1.0 },
+      uEps: { value: eps },
     },
-    vertexShader: SPRITE_VERT,
-    fragmentShader: CORONA_FRAG,
+    vertexShader: VEIL_VERT,
+    fragmentShader: VEIL_FRAG,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,

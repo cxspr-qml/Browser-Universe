@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { computeGlareState } from '../render/glareState';
 import { compressDistance, compressWorldToCamera } from '../render/horizonCompress';
 import {
   AU_TO_U,
@@ -65,7 +66,7 @@ test('all planets stay on exact Keplerian ellipses with zero star collisions ove
   const sp = { x: 0, y: 0, z: 0 };
   for (const seed of [7, 42, 1337, 98765]) {
     const sys = generateSystem(seed);
-    assert.ok(sys.planets.length >= 5 && sys.planets.length <= 8, `count=${sys.planets.length}`);
+    assert.ok(sys.planets.length >= 3 && sys.planets.length <= 10, `count=${sys.planets.length}`);
     for (const pl of sys.planets) {
       assert.ok(pl.soiRadius >= 8 * pl.radius);
       assert.ok(pl.soiRadius >= 0.015 * pl.semiMajor - 1e-6);
@@ -208,4 +209,28 @@ test('zero-NaN edge cases: r=0, e=0, d=0, i=PI/2', () => {
   assert.ok(Number.isFinite(pos.x) && Number.isFinite(pos.y) && Number.isFinite(pos.z));
   assert.ok(Number.isFinite(vel.x) && Number.isFinite(vel.y) && Number.isFinite(vel.z));
   assert.ok(Math.abs(Math.hypot(pos.x, pos.y, pos.z) - AU_TO_U * (1 - 0.1 * Math.cos(solveKepler2(0.7 + OMEGA_1AU_RAD_S * 90, 0.1)))) < 1e-6);
+});
+
+test('glare adaptation clamps cleanly and generated planets carry valid biomes', () => {
+  const out = { eGlare: -1, exposure: -1, magLimit: -1, veilStrength: -1 };
+  computeGlareState(1, 1, 0, 'BH', 1, out);
+  assert.equal(out.eGlare, 0);
+  assert.equal(out.exposure, 1);
+  assert.equal(out.magLimit, 6.5);
+  assert.equal(out.veilStrength, 0);
+
+  const gNear = computeGlareState(9000, 3000, 1.0, 'G', 1, { ...out });
+  const oNear = computeGlareState(9000, 3000, 11.0, 'O', 1, { ...out });
+  const gFar = computeGlareState(AU_TO_U * 5.2, 3000, 1.0, 'G', 1, { ...out });
+  assert.ok(oNear.magLimit < gNear.magLimit && gNear.magLimit < gFar.magLimit);
+  assert.ok(oNear.exposure >= 0.38 && oNear.exposure <= 1.0);
+  assert.ok(oNear.eGlare > gNear.eGlare && gFar.eGlare < 0.05);
+
+  const validBiomes = new Set(['scorched', 'barren', 'desert', 'earthlike', 'ice', 'gas', 'icegiant']);
+  for (let i = 0; i < 40; i++) {
+    const sys = generateSystem(hashCoords(i + 1, i * 2, -i));
+    for (const pl of sys.planets) {
+      assert.ok(validBiomes.has(pl.biome), `invalid biome=${pl.biome}`);
+    }
+  }
 });

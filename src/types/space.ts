@@ -1,6 +1,7 @@
 export type StarClass = 'O' | 'B' | 'A' | 'F' | 'G' | 'K' | 'M';
 export type SystemArchetype = 'single' | 'binary' | 'blackhole';
 export type PlanetKind = 'rocky' | 'gas' | 'lava' | 'ice';
+export type PlanetBiome = 'scorched' | 'barren' | 'desert' | 'earthlike' | 'ice' | 'gas' | 'icegiant';
 export type WarpPhase = 'idle' | 'spool' | 'tunnel' | 'arrive';
 
 export interface Vec3d {
@@ -19,6 +20,10 @@ export interface Quat {
 export interface StarSpec {
   cls: StarClass;
   weight: number;
+  luminosity: number;
+  radiusScale: number;
+  logG: number;
+  isGiant?: boolean;
   coreColor: string;
   coronaColor: string;
   lightColor: string;
@@ -49,6 +54,9 @@ export interface StarBody extends OrbitalBody {
   name: string;
   cls: StarClass;
   mass: number;
+  luminosity: number;
+  logG: number;
+  isGiant: boolean;
   coreColor: [number, number, number];
   coronaColor: [number, number, number];
   lightColor: [number, number, number];
@@ -99,6 +107,7 @@ export interface PlanetBody extends OrbitalBody, KeplerElements {
   id: string;
   name: string;
   kind: PlanetKind;
+  biome: PlanetBiome;
   mass: number;
   spinSpeed: number;
   axialTilt: number;

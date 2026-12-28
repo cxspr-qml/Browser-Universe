@@ -35,3 +35,8 @@ export const SPACE_NEAR = 4;
 export const SPACE_FAR = 45000;
 export const COCKPIT_NEAR = 0.08;
 export const COCKPIT_FAR = 12;
+
+export const MAX_C_FRACTION = 0.99;
+export const FROST_LINE_BASE_AU = 2.7;
+export const STAR_RADIUS_MIN_U = 3000;
+export const STAR_RADIUS_MAX_U = 10000;

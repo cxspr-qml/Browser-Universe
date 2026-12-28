@@ -173,6 +173,7 @@ export class AnalyticStarQuad {
       blending: THREE.NormalBlending,
     });
     this.mesh = new THREE.Mesh(this.geometry, this.material);
+    // Draws in skyScene after starfield (-8) and before clearDepth() so spaceScene bodies always occlude it.
     this.mesh.renderOrder = -6;
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;

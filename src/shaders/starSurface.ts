@@ -39,25 +39,25 @@ const STAR_PRESETS: Record<StarClass, StarSurfacePreset> = {
   },
   // F-dwarfs carry peak main-sequence granulation contrast and rapid convective overturn.
   F: {
-    freqLo: 3.4, freqHi: 9.8, contrast: 0.46, spotStrength: 0.16, spotThresh: 0.28,
-    boilSpeed: 0.19, u1: 0.38, u2: 0.24, rimStrength: 0.45, laneSharpness: 0.52,
-    hdrGain: 1.65, warpStrength: 0.68,
+    freqLo: 3.4, freqHi: 9.8, contrast: 0.46, spotStrength: 0.10, spotThresh: 0.25,
+    boilSpeed: 0.19, u1: 0.38, u2: 0.24, rimStrength: 0.48, laneSharpness: 0.56,
+    hdrGain: 2.05, warpStrength: 0.68,
   },
   G: {
-    freqLo: 3.6, freqHi: 11.2, contrast: 0.36, spotStrength: 0.28, spotThresh: 0.30,
-    boilSpeed: 0.13, u1: 0.46, u2: 0.24, rimStrength: 0.48, laneSharpness: 0.48,
-    hdrGain: 1.60, warpStrength: 0.62,
+    freqLo: 3.6, freqHi: 11.2, contrast: 0.44, spotStrength: 0.14, spotThresh: 0.26,
+    boilSpeed: 0.13, u1: 0.46, u2: 0.24, rimStrength: 0.52, laneSharpness: 0.56,
+    hdrGain: 2.00, warpStrength: 0.62,
   },
-  // Higher surface gravity on K/M dwarfs suppresses quiet granulation while amplifying cool starspots.
+  // Higher surface gravity on K/M dwarfs suppresses quiet granulation while keeping subtle cool pores.
   K: {
-    freqLo: 3.4, freqHi: 12.6, contrast: 0.12, spotStrength: 0.58, spotThresh: 0.44,
-    boilSpeed: 0.09, u1: 0.56, u2: 0.22, rimStrength: 0.50, laneSharpness: 0.36,
-    hdrGain: 1.50, warpStrength: 0.50,
+    freqLo: 3.6, freqHi: 13.0, contrast: 0.32, spotStrength: 0.18, spotThresh: 0.32,
+    boilSpeed: 0.09, u1: 0.52, u2: 0.22, rimStrength: 0.54, laneSharpness: 0.46,
+    hdrGain: 2.05, warpStrength: 0.50,
   },
   M: {
-    freqLo: 3.0, freqHi: 13.5, contrast: 0.08, spotStrength: 0.72, spotThresh: 0.49,
-    boilSpeed: 0.07, u1: 0.64, u2: 0.20, rimStrength: 0.54, laneSharpness: 0.30,
-    hdrGain: 1.42, warpStrength: 0.44,
+    freqLo: 3.4, freqHi: 14.0, contrast: 0.28, spotStrength: 0.22, spotThresh: 0.34,
+    boilSpeed: 0.07, u1: 0.56, u2: 0.20, rimStrength: 0.58, laneSharpness: 0.42,
+    hdrGain: 2.05, warpStrength: 0.44,
   },
 };
 
@@ -112,6 +112,9 @@ uniform float uRimStrength;
 uniform float uLaneSharpness;
 uniform float uHdrGain;
 uniform float uWarpStrength;
+uniform sampler2D uGranTex;
+uniform float uHasGranTex;
+uniform float uSolarWeight;
 
 varying highp vec3 vUnitPos;
 varying highp vec3 vNormal;
@@ -131,18 +134,10 @@ float vnoise3(highp vec3 x) {
   float fx = float(f.x);
   float fy = float(f.y);
   float fz = float(f.z);
-  float n000 = float(hash31(i));
-  float n100 = float(hash31(i + vec3(1.0, 0.0, 0.0)));
-  float n010 = float(hash31(i + vec3(0.0, 1.0, 0.0)));
-  float n110 = float(hash31(i + vec3(1.0, 1.0, 0.0)));
-  float n001 = float(hash31(i + vec3(0.0, 0.0, 1.0)));
-  float n101 = float(hash31(i + vec3(1.0, 0.0, 1.0)));
-  float n011 = float(hash31(i + vec3(0.0, 1.0, 1.0)));
-  float n111 = float(hash31(i + vec3(1.0, 1.0, 1.0)));
-  float x00 = mix(n000, n100, fx);
-  float x10 = mix(n010, n110, fx);
-  float x01 = mix(n001, n101, fx);
-  float x11 = mix(n011, n111, fx);
+  float x00 = mix(float(hash31(i)), float(hash31(i + vec3(1.0, 0.0, 0.0))), fx);
+  float x10 = mix(float(hash31(i + vec3(0.0, 1.0, 0.0))), float(hash31(i + vec3(1.0, 1.0, 0.0))), fx);
+  float x01 = mix(float(hash31(i + vec3(0.0, 0.0, 1.0))), float(hash31(i + vec3(1.0, 0.0, 1.0))), fx);
+  float x11 = mix(float(hash31(i + vec3(0.0, 1.0, 1.0))), float(hash31(i + vec3(1.0, 1.0, 1.0))), fx);
   return mix(mix(x00, x10, fy), mix(x01, x11, fy), fz);
 }
 
@@ -163,42 +158,67 @@ void main() {
   highp vec3 driftHi = vec3(-t * 0.92, t * 0.78, -t * 0.61) + vec3(seedOff * 0.37);
   float nHi = vnoise3(p * uFreqHi + warp + driftHi);
 
-  // Inverted-ridged shaping yields broad bright upflows separated by narrow dark cooling lanes.
   float ridgeLo = abs(nLo * 2.0 - 1.0);
   float ridgeHi = abs(nHi * 2.0 - 1.0);
   float cellLo = mix(nLo, ridgeLo, uLaneSharpness);
   float cellHi = mix(nHi, ridgeHi, uLaneSharpness + uAltBlend * 0.22);
-
-  float octMix = mix(0.28, 0.74, uAltBlend);
-  float gran = mix(cellLo, cellHi, octMix);
+  float gran = mix(cellLo, cellHi, mix(0.28, 0.74, uAltBlend));
   float hotUpflow = smoothstep(0.18, 0.90, gran);
-  float cellMod = mix(1.0 - uContrast * 0.65, 1.0 + uContrast * 0.55, hotUpflow);
-
-  // Reuse nLo directly for dark magnetic starspots/pores at zero extra noise cost.
   float spotMask = (1.0 - smoothstep(uSpotThresh - 0.14, uSpotThresh, nLo)) * uSpotStrength;
-  float surfaceTemp = clamp(hotUpflow * 0.82 + 0.18 - spotMask * 0.78, 0.0, 1.0);
 
-  vec3 darkLane = uCoronaColor * 0.42;
-  vec3 hotPlasma = mix(uCoreColor, vec3(1.0, 0.99, 0.96), smoothstep(0.66, 0.98, surfaceTemp) * 0.45);
-  vec3 baseCol = mix(darkLane, hotPlasma, surfaceTemp) * cellMod * (1.0 - spotMask * 0.62);
+  float heat = clamp(hotUpflow * 0.82 + 0.18 - spotMask * 0.78, 0.0, 1.0);
+  float brightPt = 0.0;
+  if (uHasGranTex > 0.5) {
+    vec3 w = abs(p);
+    w = w * w;
+    w /= max(0.0001, w.x + w.y + w.z);
+    highp vec2 dUv = vec2(t * 0.018, -t * 0.014) + vec2(seedOff * 0.137, seedOff * 0.293);
+    float gs = 0.82;
+    vec4 tex = texture2D(uGranTex, p.yz * gs + dUv) * w.x
+      + texture2D(uGranTex, p.zx * gs + dUv) * w.y
+      + texture2D(uGranTex, p.xy * gs + dUv) * w.z;
+    float lane = smoothstep(mix(0.04, 0.08, uLaneSharpness), mix(0.46, 0.24, uLaneSharpness), tex.r + (tex.b - 0.5) * 0.06);
+    float dome = clamp(tex.g * 0.72 + 0.28 + (tex.a - 0.34) * 0.14, 0.0, 1.0);
+    float cellHeat = clamp(mix(dome * 0.86, lane * (0.60 + 0.40 * dome), clamp(uContrast * 1.65, 0.0, 1.0)), 0.0, 1.0);
+    heat = clamp(mix(heat, cellHeat * (1.0 - spotMask * 0.48), 0.82), 0.0, 1.0);
+    brightPt = smoothstep(0.72, 0.94, tex.a) * (1.0 - smoothstep(0.03, 0.22, tex.r)) * clamp(uContrast * 2.4, 0.0, 1.0);
+  }
 
+  vec3 cEspresso = vec3(0.118, 0.043, 0.008);
+  vec3 cBronze = vec3(0.420, 0.180, 0.020);
+  vec3 cCopper = vec3(0.760, 0.440, 0.110);
+  vec3 cGold = vec3(1.000, 0.785, 0.290);
+  vec3 cCream = vec3(1.000, 0.985, 0.890);
+  vec3 dkist = mix(cEspresso, cBronze, smoothstep(0.01, 0.14, heat));
+  dkist = mix(dkist, cCopper, smoothstep(0.12, 0.30, heat));
+  dkist = mix(dkist, cGold, smoothstep(0.28, 0.54, heat));
+  dkist = mix(dkist, cCream, smoothstep(0.52, 0.86, heat));
+
+  vec3 darkLane = uCoronaColor * mix(0.46, 0.18, uHasGranTex * uLaneSharpness);
+  vec3 hotPlasma = mix(uCoreColor, vec3(1.0, 0.99, 0.96), smoothstep(0.54, 0.92, heat) * 0.52);
+  vec3 spectral = mix(darkLane, hotPlasma, heat);
+  vec3 baseCol = mix(spectral, dkist, uSolarWeight * uHasGranTex);
+  baseCol += mix(uCoreColor, cCream, 0.68) * brightPt * (1.0 - spotMask * 0.48);
+
+  float cellMod = mix(1.0 - uContrast * 0.42, 1.0 + uContrast * 0.56, heat);
   highp float mu = clamp(dot(normalize(vNormal), normalize(vViewDir)), 0.0, 1.0);
   float oneMinusMu = 1.0 - mu;
   float oneMinusMu2 = oneMinusMu * oneMinusMu;
-  float limbDark = clamp(1.0 - uLimbU1 * oneMinusMu - uLimbU2 * oneMinusMu2, 0.10, 1.0);
-
-  // Tight algebraic chromospheric rim avoids pow() on mobile ALUs.
+  float limbDark = clamp(1.0 - uLimbU1 * oneMinusMu - uLimbU2 * oneMinusMu2, 0.22, 1.0);
   float rim = oneMinusMu2 * oneMinusMu2;
-  vec3 hdr = baseCol * limbDark * uHdrGain + uCoronaColor * rim * uRimStrength;
+  vec3 hdr = baseCol * cellMod * (1.0 - spotMask * 0.34) * limbDark * max(1.55, uHdrGain) + uCoronaColor * rim * uRimStrength;
 
-  gl_FragColor = vec4(acesFilm(hdr * uExposure), 1.0);
+  gl_FragColor = vec4(acesFilm(hdr * max(1.0, uExposure)), 1.0);
 }
 `;
+
+const SOLAR_WEIGHT: Record<StarClass, number> = { O: 0, B: 0, A: 0.05, F: 0.72, G: 1, K: 0.38, M: 0.12 };
 
 export function createStarSurfaceMaterial(def: StarSurfaceDef): THREE.ShaderMaterial {
   const isGiant = Boolean(def.isGiant);
   const preset = getStarSurfacePreset(def.cls, isGiant);
   const wrappedSeed = ((def.seed % 19) + 19) % 19;
+  const solarW = isGiant ? Math.min(0.65, SOLAR_WEIGHT[def.cls] + 0.25) : SOLAR_WEIGHT[def.cls];
 
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -220,6 +240,9 @@ export function createStarSurfaceMaterial(def: StarSurfaceDef): THREE.ShaderMate
       uLaneSharpness: { value: preset.laneSharpness },
       uHdrGain: { value: preset.hdrGain },
       uWarpStrength: { value: preset.warpStrength },
+      uGranTex: { value: null },
+      uHasGranTex: { value: 0 },
+      uSolarWeight: { value: solarW },
     },
     vertexShader: STAR_SURFACE_VERT,
     fragmentShader: STAR_SURFACE_FRAG,

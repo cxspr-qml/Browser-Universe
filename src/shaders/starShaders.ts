@@ -33,6 +33,7 @@ uniform vec3 uCoreColor;
 uniform float uTime;
 uniform float uSeed;
 uniform float uExposure;
+uniform float uShellFade;
 
 varying highp vec3 vUnitPos;
 varying highp vec3 vNormal;
@@ -67,7 +68,7 @@ void main() {
   float rim2 = float(ndotv) * float(ndotv);
   float rim = rim2 * rim2;
   float flare = 0.60 + 0.55 * vnoise3(vUnitPos * 4.8 + vec3(uTime * 0.22, -uTime * 0.16, uSeed));
-  float alpha = clamp(rim * flare * 0.78, 0.0, 0.90);
+  float alpha = clamp(rim * flare * 0.78, 0.0, 0.90) * clamp(uShellFade, 0.0, 1.0);
   vec3 col = mix(uCoronaColor, uCoreColor, rim * 0.48) * 1.25;
   gl_FragColor = vec4(acesFilm(col * uExposure) * alpha, alpha);
 }
@@ -127,6 +128,7 @@ export function createProminenceMaterial(def: ProminenceDef): THREE.ShaderMateri
       uTime: { value: 0 },
       uSeed: { value: wrappedSeed },
       uExposure: { value: 1.0 },
+      uShellFade: { value: 1.0 },
     },
     vertexShader: PROMINENCE_VERT,
     fragmentShader: PROMINENCE_FRAG,

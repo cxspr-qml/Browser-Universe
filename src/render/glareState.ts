@@ -14,20 +14,24 @@ export interface GlareState {
 }
 
 const DEFAULT_MAG_LIMIT = 6.5;
-const MIN_MAG_LIMIT = -0.55;
-const MAX_MAG_DROP = 7.1;
+const MIN_MAG_LIMIT = -0.8;
+const MAX_MAG_DROP = 7.3;
 
-// Spectral glare multipliers calibrated so O/B close approaches wash out 95-99% of stars
-// while cool M-dwarfs preserve noticeably more bright field stars.
+// Spectral glare multipliers keep O/B blazing farther out than K/M; close photosphere hover uses a hemisphere floor.
 const CLASS_GLARE_FACTOR: Record<StarClass, number> = {
-  O: 2.4,
+  O: 2.35,
   B: 1.85,
   A: 1.35,
   F: 1.12,
   G: 1.0,
-  K: 0.72,
-  M: 0.42,
+  K: 0.78,
+  M: 0.56,
 };
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
 
 export function computeGlareState(
   distToStarCenter: number,
@@ -49,14 +53,20 @@ export function computeGlareState(
   const altitude = Math.max(0, (distToStarCenter - safeRadius) / safeRadius);
   const facing = Math.max(0, Math.min(1, viewDotStar));
 
-  // Softened falloff tuned to stellar radii so 1 AU stays dark-sky rich while photosphere approaches glare hard.
-  const proximity = 1 / (1 + Math.pow(altitude / 10.5, 1.35));
-  const lumNorm = Math.min(4.0, Math.pow(Math.max(0.001, starLuminosity), 0.28));
+  // Steep falloff keeps >= 1 AU star-rich while medium/close approaches ramp decisively.
+  const proximity = 1 / (1 + Math.pow(altitude / 6.5, 1.85));
+  const lumNorm = Math.min(3.5, Math.max(0.25, Math.pow(Math.max(0.001, starLuminosity), 0.25)));
   const effLum = CLASS_GLARE_FACTOR[starCls] * lumNorm;
   const dirBoost = 0.48 + 0.52 * (0.35 * facing + 0.65 * facing * facing * facing);
+  const distGlare = 1 - Math.exp(-effLum * proximity * dirBoost * 1.25);
 
-  const rawGlare = effLum * proximity * dirBoost * 1.45;
-  const eGlare = rawGlare < 0.001 ? 0 : Math.min(1, 1 - Math.exp(-rawGlare));
+  // Within h/R < 0.35 the photosphere fills 90-180 deg of sky, blinding optics regardless of class or look direction.
+  const closeDome = 1 - smoothstep(0.35, 0.85, altitude);
+  const classHemi = 0.93 + 0.07 * Math.min(1, CLASS_GLARE_FACTOR[starCls] / 1.35);
+  const hemiGlare = closeDome * classHemi * (0.95 + 0.05 * facing);
+
+  const rawMax = Math.max(distGlare, hemiGlare);
+  const eGlare = rawMax < 0.001 ? 0 : Math.min(1, rawMax);
 
   if (eGlare === 0) {
     out.eGlare = 0;

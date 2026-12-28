@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ACES_FILMIC_GLSL } from '../render/glareState';
+import { RELATIVISTIC_WARP_GLSL, type RelativisticWarpState } from '../render/relativisticWarp';
 
 const STAR_COUNT = 5000;
 const ISO_FRACTION = 0.6;
@@ -26,27 +27,25 @@ attribute vec3 aDir;
 attribute vec3 aColor;
 attribute float aMag;
 
-uniform float uMagLimit;
-uniform float uExposure;
+uniform float uMagLimit, uExposure, uFovDeg, uBeta, uInvGamma, uBhActive, uCosSkyHalf, uBlueShift;
 uniform vec2 uViewportSize;
-uniform float uFovDeg;
+uniform vec3 uVelDir, uBhDir;
 
 varying vec3 vColor;
 varying vec2 vLocal;
-varying float vCoreNorm;
-varying float vBrightness;
-varying float vHaloWeight;
+varying float vCoreNorm, vBrightness, vHaloWeight;
+${RELATIVISTIC_WARP_GLSL}
 
 void main() {
   float vis = 1.0 - smoothstep(uMagLimit - 0.85, uMagLimit, aMag);
-  vec3 viewCenter = mat3(modelViewMatrix) * (aDir * ${STAR_RADIUS.toFixed(1)});
+  if (uBhActive > 0.5 && uCosSkyHalf >= 0.998) vis = 0.0;
+  vec3 dir = aDir;
+  if (uBeta > 0.001) dir = applySRaberrationFwd(dir, uVelDir, uBeta, uInvGamma);
+  if (uBhActive > 0.5 && uCosSkyHalf > -0.999) dir = remapBhSkyDirFwd(dir, uBhDir, uCosSkyHalf);
+  vec3 viewCenter = mat3(modelViewMatrix) * (dir * ${STAR_RADIUS.toFixed(1)});
   if (vis <= 0.002 || viewCenter.z >= -10.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    vColor = vec3(0.0);
-    vLocal = vec2(0.0);
-    vCoreNorm = 0.5;
-    vBrightness = 0.0;
-    vHaloWeight = 0.0;
+    vColor = vec3(0.0); vLocal = vec2(0.0); vCoreNorm = 0.5; vBrightness = 0.0; vHaloWeight = 0.0;
     return;
   }
 
@@ -64,12 +63,15 @@ void main() {
   vec4 clipCenter = projectionMatrix * vec4(viewCenter, 1.0);
   gl_Position = clipCenter + vec4(position.xy * ndcHalf * clipCenter.w, 0.0, 0.0);
 
+  vec3 col = aColor;
+  if (uBeta > 0.001) col = applyDopplerTint(col, dot(dir, uVelDir), uBeta);
+  if (uBlueShift > 0.001) col = mix(col, col * vec3(0.70, 0.90, 1.40), uBlueShift * 0.75);
   vLocal = position.xy;
   vCoreNorm = (corePx * 0.5) / max(0.001, quadRadiusPx);
-  vColor = aColor;
+  vColor = col;
   vHaloWeight = haloWeight;
   float baseIntensity = 0.14 + 1.65 * magSq;
-  vBrightness = baseIntensity * vis * energyScale * uExposure;
+  vBrightness = baseIntensity * vis * energyScale * uExposure * (1.0 + uBlueShift * 0.45);
 }
 `;
 
@@ -137,6 +139,8 @@ export class InstancedStarfield {
   private readonly normalN = new THREE.Vector3();
   private readonly helperAxis = new THREE.Vector3();
   private readonly viewport = new THREE.Vector2(1280, 720);
+  private readonly velDir = new THREE.Vector3(0, 0, -1);
+  private readonly bhDir = new THREE.Vector3(0, 0, -1);
 
   constructor(initialSeed = 140308, galNormal?: THREE.Vector3) {
     this.geometry = new THREE.InstancedBufferGeometry();
@@ -168,6 +172,13 @@ export class InstancedStarfield {
         uExposure: { value: 1.0 },
         uViewportSize: { value: this.viewport },
         uFovDeg: { value: 60.0 },
+        uVelDir: { value: this.velDir },
+        uBeta: { value: 0 },
+        uInvGamma: { value: 1 },
+        uBhActive: { value: 0 },
+        uBhDir: { value: this.bhDir },
+        uCosSkyHalf: { value: -1 },
+        uBlueShift: { value: 0 },
       },
       vertexShader: STAR_VERT,
       fragmentShader: STAR_FRAG,
@@ -245,6 +256,17 @@ export class InstancedStarfield {
     this.material.uniforms.uExposure.value = exposure;
     this.viewport.set(Math.max(1, viewportW), Math.max(1, viewportH));
     this.material.uniforms.uFovDeg.value = fovDeg;
+  }
+
+  setWarp(warp: RelativisticWarpState): void {
+    const u = this.material.uniforms;
+    this.velDir.set(warp.velDirX, warp.velDirY, warp.velDirZ);
+    u.uBeta.value = warp.beta;
+    u.uInvGamma.value = warp.invGamma;
+    u.uBhActive.value = warp.bhActive;
+    this.bhDir.set(warp.bhDirX, warp.bhDirY, warp.bhDirZ);
+    u.uCosSkyHalf.value = warp.cosSkyHalf;
+    u.uBlueShift.value = warp.blueShift;
   }
 
   dispose(): void {

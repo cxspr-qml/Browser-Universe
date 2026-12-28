@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ACES_FILMIC_GLSL } from '../render/glareState';
+import { RELATIVISTIC_WARP_GLSL, type RelativisticWarpState } from '../render/relativisticWarp';
 
 const CUBE_SIZE = 512;
 const SKY_RADIUS = 41200;
@@ -101,17 +102,32 @@ void main() {
 const SKY_FRAG = /* glsl */ `
 precision mediump float;
 uniform samplerCube uCube;
-uniform highp vec3 uStarDir;
-uniform mediump float uGlare;
-uniform mediump float uExposure;
-varying highp vec3 vDir;
-varying highp vec3 vWorldDir;
+uniform highp vec3 uStarDir, uVelDir, uBhDir;
+uniform mediump float uGlare, uExposure;
+uniform highp float uBeta, uInvGamma, uBhActive, uCosSkyHalf;
+uniform mediump float uBlueShift, uRingStrength;
+varying highp vec3 vDir, vWorldDir;
 ${ACES_FILMIC_GLSL}
+${RELATIVISTIC_WARP_GLSL}
 void main() {
-  mediump vec3 col = textureCube(uCube, normalize(vDir)).rgb;
-  highp float cosT = max(0.0, dot(normalize(vWorldDir), normalize(uStarDir)));
+  highp vec3 wDir = normalize(vWorldDir);
+  highp vec3 sDir = normalize(vDir);
+  float skyMask = 1.0, ring = 0.0;
+  if (uBhActive > 0.5) {
+    skyMask = bhSkyWindowMask(wDir, uBhDir, uCosSkyHalf);
+    ring = bhPhotonRing(wDir, uBhDir, uCosSkyHalf, uRingStrength);
+    sDir = remapBhSkyDir(sDir, uBhDir, uCosSkyHalf);
+  }
+  if (uBeta > 0.001) sDir = applySRaberration(sDir, uVelDir, uBeta, uInvGamma);
+  mediump vec3 col = textureCube(uCube, sDir).rgb;
+  if (uBeta > 0.001) col = applyDopplerTint(col, dot(wDir, uVelDir), uBeta);
+  if (uBlueShift > 0.001) {
+    col = mix(col, col * vec3(0.72, 0.90, 1.38) + vec3(0.02, 0.06, 0.14) * uBlueShift, uBlueShift * 0.72);
+  }
+  highp float cosT = max(0.0, dot(wDir, normalize(uStarDir)));
   mediump float w = clamp(1.0 - uGlare * (1.25 + 1.2 * cosT * cosT), 0.0, 1.0);
-  gl_FragColor = vec4(acesFilm(col * (w * w) * uExposure), 1.0);
+  mediump vec3 outCol = col * (w * w) * skyMask + vec3(0.78, 0.92, 1.0) * ring * 1.45;
+  gl_FragColor = vec4(acesFilm(outCol * uExposure), 1.0);
 }`;
 
 function mulberry32(seed: number): () => number {
@@ -132,6 +148,7 @@ export interface BakedSky {
   triggerRebake: (seed: number) => void;
   updateBake: (renderer: THREE.WebGLRenderer) => void;
   setGlare: (eGlare: number, starDir: THREE.Vector3, exposure: number) => void;
+  setWarp: (warp: RelativisticWarpState) => void;
   getGalacticNormal: () => THREE.Vector3;
   dispose: () => void;
 }
@@ -170,6 +187,8 @@ export function bakeMilkyWaySky(renderer: THREE.WebGLRenderer, initialSeed = 140
   const scratchEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const scratchMat4 = new THREE.Matrix4();
   const starDirUniform = new THREE.Vector3(0, 0, -1);
+  const velDirUniform = new THREE.Vector3(0, 0, -1);
+  const bhDirUniform = new THREE.Vector3(0, 0, -1);
   let nextFace = 6;
 
   const configureSeed = (seed: number): void => {
@@ -220,6 +239,14 @@ export function bakeMilkyWaySky(renderer: THREE.WebGLRenderer, initialSeed = 140
       uStarDir: { value: starDirUniform },
       uGlare: { value: 0 },
       uExposure: { value: 1.0 },
+      uVelDir: { value: velDirUniform },
+      uBeta: { value: 0 },
+      uInvGamma: { value: 1 },
+      uBhActive: { value: 0 },
+      uBhDir: { value: bhDirUniform },
+      uCosSkyHalf: { value: -1 },
+      uBlueShift: { value: 0 },
+      uRingStrength: { value: 0 },
     },
     vertexShader: SKY_VERT,
     fragmentShader: SKY_FRAG,
@@ -238,22 +265,26 @@ export function bakeMilkyWaySky(renderer: THREE.WebGLRenderer, initialSeed = 140
     geometry,
     material,
     triggerRebake(seed: number): void { configureSeed(seed); nextFace = 0; },
-    updateBake(r: THREE.WebGLRenderer): void {
-      if (nextFace >= 6) return;
-      renderFace(r, nextFace++);
-    },
+    updateBake(r: THREE.WebGLRenderer): void { if (nextFace < 6) renderFace(r, nextFace++); },
     setGlare(eGlare: number, starDir: THREE.Vector3, exposure: number): void {
       material.uniforms.uGlare.value = eGlare;
       starDirUniform.copy(starDir);
       material.uniforms.uExposure.value = exposure;
     },
+    setWarp(warp: RelativisticWarpState): void {
+      const u = material.uniforms;
+      u.uBeta.value = warp.beta;
+      u.uInvGamma.value = warp.invGamma;
+      velDirUniform.set(warp.velDirX, warp.velDirY, warp.velDirZ);
+      u.uBhActive.value = warp.bhActive;
+      bhDirUniform.set(warp.bhDirX, warp.bhDirY, warp.bhDirZ);
+      u.uCosSkyHalf.value = warp.cosSkyHalf;
+      u.uBlueShift.value = warp.blueShift;
+      u.uRingStrength.value = warp.ringStrength;
+    },
     getGalacticNormal: () => galNormal,
     dispose(): void {
-      bakeGeo.dispose();
-      bakeMat.dispose();
-      geometry.dispose();
-      material.dispose();
-      cubeTarget.dispose();
+      bakeGeo.dispose(); bakeMat.dispose(); geometry.dispose(); material.dispose(); cubeTarget.dispose();
     },
   };
 }

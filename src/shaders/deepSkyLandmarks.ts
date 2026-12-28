@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ACES_FILMIC_GLSL } from '../render/glareState';
+import type { RelativisticWarpState } from '../render/relativisticWarp';
 
 export type LandmarkType =
   | 'spiral-galaxy' | 'globular-cluster' | 'ring-nebula'
@@ -23,21 +24,19 @@ const LANDMARK_SPECS: readonly LandmarkSpec[] = [
   { type: 'crab-nebula', prob: 0.012, minDeg: 4, maxDeg: 7, nearPlane: true, silhouette: false },
   { type: 'einstein-ring', prob: 0.010, minDeg: 2, maxDeg: 4, nearPlane: false, silhouette: false },
 ];
-
 const TOTAL_PROB = LANDMARK_SPECS.reduce((sum, s) => sum + s.prob, 0);
 const DECAL_RADIUS = 40200;
 
 const COMMON_GLSL = /* glsl */ `
 precision mediump float;
-uniform highp vec3 uStarDir;
-uniform float uGlare, uExposure, uSeed, uTilt;
+uniform highp vec3 uStarDir, uBhDir;
+uniform float uGlare, uExposure, uSeed, uTilt, uBhActive, uCosSkyHalf, uBeta, uBlueShift;
 varying vec2 vUv;
 varying highp vec3 vWorldDir;
 ${ACES_FILMIC_GLSL}
 float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float n2(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash21(i), hash21(i + vec2(1, 0)), f.x), mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), f.x), f.y);
 }
 float fbm2(vec2 p) {
@@ -47,20 +46,20 @@ float fbm2(vec2 p) {
 }
 float smin(float a, float b, float k) { float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0); return mix(b, a, h) - k * h * (1.0 - h); }
 float glareWash() {
-  highp float cosT = max(0.0, dot(normalize(vWorldDir), normalize(uStarDir)));
+  highp vec3 vd = normalize(vWorldDir);
+  highp float cosT = max(0.0, dot(vd, normalize(uStarDir)));
   float w = clamp(1.0 - uGlare * (1.25 + 1.2 * cosT * cosT), 0.0, 1.0);
-  return w * w;
-}`;
+  float bhMask = uBhActive > 0.5 ? smoothstep(uCosSkyHalf - 0.08, uCosSkyHalf + 0.14, dot(vd, -uBhDir)) : 1.0;
+  float warpFade = (1.0 - smoothstep(0.55, 0.99, uBeta) * 0.55) * (1.0 - smoothstep(-0.9, 0.65, uCosSkyHalf) * 0.85);
+  return w * w * bhMask * warpFade;
+}
+vec3 finishCol(vec3 c) { return acesFilm(mix(c, c * vec3(0.72, 0.90, 1.38), uBlueShift * 0.72) * uExposure); }`;
 
 const DECAL_VERT = /* glsl */ `
 precision highp float;
 varying vec2 vUv;
 varying vec3 vWorldDir;
-void main() {
-  vUv = uv;
-  vWorldDir = normalize((modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz);
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}`;
+void main() { vUv = uv; vWorldDir = normalize((modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 
 const FRAG_SHADERS: Record<LandmarkType, string> = {
   'spiral-galaxy': `${COMMON_GLSL}
@@ -69,13 +68,11 @@ void main() {
   float r = length(q), edge = 1.0 - smoothstep(0.62, 0.98, length(p));
   float w = fbm2(q * 3.8 + uSeed) - 0.5;
   float wave = 0.5 + 0.5 * cos(atan(q.y, q.x) * 2.0 - 5.2 * log(r + 0.14) + w * 2.2);
-  float arms = wave * wave * sqrt(max(wave, 0.0));
-  float disc = exp(-r * r * 5.2) * (0.28 + 0.72 * arms);
+  float arms = wave * wave * sqrt(max(wave, 0.0)), disc = exp(-r * r * 5.2) * (0.28 + 0.72 * arms);
   float dust = smoothstep(0.42, 0.78, fbm2(q * 7.5 + uSeed * 1.3)) * exp(-r * r * 4.0) * 0.45;
   vec3 col = vec3(0.55, 0.68, 0.96) * disc + vec3(1.0, 0.86, 0.64) * (exp(-r * r * 26.0) * 1.25 + disc * 0.28);
-  gl_FragColor = vec4(acesFilm(col * (1.0 - dust) * edge * glareWash() * uExposure * 1.05), 1.0);
+  gl_FragColor = vec4(finishCol(col * (1.0 - dust) * edge * glareWash() * 1.05), 1.0);
 }`,
-
   'globular-cluster': `${COMMON_GLSL}
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
@@ -88,82 +85,66 @@ void main() {
   float s1 = step(0.48 - env * 0.35, h1) * exp(-dot(f1, f1) * 42.0);
   float s2 = step(0.66 - env * 0.25, h2) * exp(-dot(f2, f2) * 34.0);
   vec3 starCol = mix(vec3(1.0, 0.84, 0.58), vec3(0.76, 0.86, 1.0), fract(h1 * 9.1));
-  vec3 col = (vec3(1.0, 0.88, 0.68) * core + starCol * (s1 * 0.9 + s2 * 1.1) * env) * glareWash();
-  gl_FragColor = vec4(acesFilm(col * uExposure), 1.0);
+  gl_FragColor = vec4(finishCol((vec3(1.0, 0.88, 0.68) * core + starCol * (s1 * 0.9 + s2 * 1.1) * env) * glareWash()), 1.0);
 }`,
-
   'ring-nebula': `${COMMON_GLSL}
 void main() {
   vec2 p = vUv * 2.0 - 1.0, q = vec2(p.x, p.y / mix(0.72, 0.95, uTilt));
-  float r = length(q), a = atan(q.y, q.x);
-  float f = fbm2(vec2(cos(a), sin(a)) * 3.0 + r * 3.5 + uSeed);
-  float ri = (r - 0.48 + (f - 0.5) * 0.08) / 0.14;
-  float ro = (r - 0.58) / 0.10;
+  float r = length(q), a = atan(q.y, q.x), f = fbm2(vec2(cos(a), sin(a)) * 3.0 + r * 3.5 + uSeed);
+  float ri = (r - 0.48 + (f - 0.5) * 0.08) / 0.14, ro = (r - 0.58) / 0.10;
   float ring = exp(-ri * ri), outer = exp(-ro * ro) * (0.5 + 0.5 * f);
   vec3 col = vec3(0.18, 0.80, 0.88) * (ring * 0.85 + exp(-r * r * 11.0) * 0.36)
     + vec3(0.95, 0.32, 0.42) * outer * 0.78 + vec3(0.92, 0.96, 1.0) * exp(-r * r * 420.0) * 1.3;
-  gl_FragColor = vec4(acesFilm(col * (1.0 - smoothstep(0.72, 1.0, length(p))) * glareWash() * uExposure), 1.0);
+  gl_FragColor = vec4(finishCol(col * (1.0 - smoothstep(0.72, 1.0, length(p))) * glareWash()), 1.0);
 }`,
-
   'horsehead-nebula': `${COMMON_GLSL}
 void main() {
-  vec2 p = vUv * 2.0 - 1.0;
-  float edge = 1.0 - smoothstep(0.32, 0.96, length(p));
+  vec2 p = vUv * 2.0 - 1.0; float edge = 1.0 - smoothstep(0.32, 0.96, length(p));
   vec2 w = vec2(fbm2(p * 2.6 + uSeed), fbm2(p * 2.6 + uSeed + 9.2)) - 0.5;
   float n1 = fbm2(p * 3.8 + w * 1.15 + uSeed), n2 = fbm2(p * 7.8 + w * 0.9 - uSeed * 0.6);
   float curtain = smoothstep(-0.55, 0.42, p.y + w.y * 0.55) * (0.42 + 0.58 * n1) * smoothstep(0.20, 0.85, n1 + 0.18);
-  vec2 q = p + w * 0.28;
-  float bend = 0.08 * (1.0 - smoothstep(-0.55, 0.35, q.y)), colBody = length(vec2((q.x + bend) * 1.9, max(0.0, q.y - 0.14) * 2.6 + max(0.0, -0.58 - q.y))) - (0.34 - q.y * 0.10);
+  vec2 q = p + w * 0.28; float bend = 0.08 * (1.0 - smoothstep(-0.55, 0.35, q.y));
+  float colBody = length(vec2((q.x + bend) * 1.9, max(0.0, q.y - 0.14) * 2.6 + max(0.0, -0.58 - q.y))) - (0.34 - q.y * 0.10);
   float ridge = length((q - vec2(0.11, 0.16)) * vec2(1.45, 2.25)) - 0.24, d = smin(colBody, ridge, 0.24) + (n1 - 0.48) * 0.28 + (n2 - 0.5) * 0.14;
   float dust = (1.0 - smoothstep(-0.18, 0.24, d)) * smoothstep(-0.85, -0.35, p.y), rimD = d / 0.11;
   float rim = exp(-rimD * rimD) * smoothstep(-0.20, 0.42, p.y + p.x * 0.35) * (0.40 + 0.60 * n2), wash = glareWash();
   vec3 bg = mix(vec3(0.62, 0.15, 0.26), vec3(0.92, 0.38, 0.42), n1) * curtain * 0.85;
   vec3 col = mix(bg, vec3(0.055, 0.032, 0.058), dust * 0.88) + vec3(0.96, 0.78, 0.68) * rim * 0.36;
-  float alpha = clamp(max(curtain * 0.65, dust * 0.82 + rim * 0.24) * edge * wash, 0.0, 1.0);
-  gl_FragColor = vec4(acesFilm(col * wash * uExposure), alpha);
+  gl_FragColor = vec4(finishCol(col * wash), clamp(max(curtain * 0.65, dust * 0.82 + rim * 0.24) * edge * wash, 0.0, 1.0));
 }`,
-
   'pillars-of-creation': `${COMMON_GLSL}
 void main() {
-  vec2 p = vUv * 2.0 - 1.0;
-  float edge = 1.0 - smoothstep(0.55, 0.98, length(p)), n = fbm2(p * 5.2 + uSeed);
+  vec2 p = vUv * 2.0 - 1.0; float edge = 1.0 - smoothstep(0.55, 0.98, length(p)), n = fbm2(p * 5.2 + uSeed);
   float p1 = length((p - vec2(-0.34, -0.18)) * vec2(2.3, 0.66)) - 0.34;
   float p2 = length((p - vec2(0.04, -0.28)) * vec2(2.6, 0.82)) - 0.28;
   float p3 = length((p - vec2(0.36, -0.44)) * vec2(2.7, 1.10)) - 0.24;
-  float d = smin(smin(p1, p2, 0.14), p3, 0.14) + (n - 0.5) * 0.11;
-  float dr = d / 0.042, mask = 1.0 - smoothstep(-0.02, 0.05, d);
-  float rim = exp(-dr * dr) * smoothstep(-0.45, 0.42, p.y);
-  float veil = smoothstep(-0.6, 0.75, p.y + (n - 0.5) * 0.4) * (0.45 + 0.55 * n);
-  float wash = glareWash();
+  float d = smin(smin(p1, p2, 0.14), p3, 0.14) + (n - 0.5) * 0.11, dr = d / 0.042;
+  float mask = 1.0 - smoothstep(-0.02, 0.05, d), rim = exp(-dr * dr) * smoothstep(-0.45, 0.42, p.y);
+  float veil = smoothstep(-0.6, 0.75, p.y + (n - 0.5) * 0.4) * (0.45 + 0.55 * n), wash = glareWash();
   vec3 bg = mix(vec3(0.14, 0.48, 0.56), vec3(0.84, 0.54, 0.24), smoothstep(0.3, 0.75, n)) * veil * 0.78;
   vec3 col = mix(bg, vec3(0.055, 0.040, 0.032), mask * 0.94) + mix(vec3(0.72, 0.92, 0.96), vec3(1.0, 0.82, 0.48), 0.3) * rim * 0.86;
-  float alpha = clamp(max(veil * 0.62, mask * 0.92 + rim * 0.42) * edge * wash, 0.0, 1.0);
-  gl_FragColor = vec4(acesFilm(col * wash * uExposure), alpha);
+  gl_FragColor = vec4(finishCol(col * wash), clamp(max(veil * 0.62, mask * 0.92 + rim * 0.42) * edge * wash, 0.0, 1.0));
 }`,
-
   'crab-nebula': `${COMMON_GLSL}
 void main() {
   vec2 p = vUv * 2.0 - 1.0, q = vec2(p.x * 0.92, p.y * 1.18);
   float r = length(q), env = exp(-r * r * 3.8) * (1.0 - smoothstep(0.60, 0.96, length(p)));
-  float r1 = 1.0 - abs(fbm2(q * 6.5 + uSeed) * 2.0 - 1.0);
-  float r2 = 1.0 - abs(fbm2(q * 11.0 - uSeed * 0.7) * 2.0 - 1.0);
+  float r1 = 1.0 - abs(fbm2(q * 6.5 + uSeed) * 2.0 - 1.0), r2 = 1.0 - abs(fbm2(q * 11.0 - uSeed * 0.7) * 2.0 - 1.0);
   float fb = clamp(r1 * 0.65 + r2 * 0.35, 0.0, 1.0), fil = fb * fb * fb;
   float sync = exp(-r * r * 7.2) * (0.55 + 0.45 * fbm2(q * 4.0 + uSeed));
   vec3 col = vec3(0.28, 0.64, 0.95) * sync * 0.82 + vec3(0.96, 0.38, 0.26) * fil * env * 1.25
     + vec3(0.94, 0.96, 1.0) * exp(-r * r * 360.0) * 1.2;
-  gl_FragColor = vec4(acesFilm(col * env * 1.45 * glareWash() * uExposure), 1.0);
+  gl_FragColor = vec4(finishCol(col * env * 1.45 * glareWash()), 1.0);
 }`,
-
   'einstein-ring': `${COMMON_GLSL}
 void main() {
-  vec2 p = vUv * 2.0 - 1.0;
-  float theta = max(length(p), 0.02), thetaE = 0.42;
+  vec2 p = vUv * 2.0 - 1.0; float theta = max(length(p), 0.02), thetaE = 0.42;
   // Exact thin-lens deflection mapping: beta = theta - thetaE^2 / theta.
   vec2 beta = p * (1.0 - (thetaE * thetaE) / (theta * theta));
   float srcR = length(beta - vec2(0.055 * cos(uSeed), 0.045 * sin(uSeed)));
   float arc = exp(-srcR * srcR * 95.0) * 1.35 + exp(-srcR * srcR * 22.0) * 0.42;
   vec3 col = vec3(0.56, 0.78, 1.0) * arc + vec3(1.0, 0.78, 0.50) * exp(-theta * theta * 46.0) * 0.85;
-  gl_FragColor = vec4(acesFilm(col * (1.0 - smoothstep(0.68, 0.98, theta)) * glareWash() * uExposure), 1.0);
+  gl_FragColor = vec4(finishCol(col * (1.0 - smoothstep(0.68, 0.98, theta)) * glareWash()), 1.0);
 }`,
 };
 
@@ -200,6 +181,11 @@ export class DeepSkyLandmarks {
   private readonly basisN = new THREE.Vector3();
   private readonly helper = new THREE.Vector3();
   private readonly origin = new THREE.Vector3(0, 0, 0);
+  private readonly bhDir = new THREE.Vector3(0, 0, -1);
+  private bhActive = 0;
+  private cosSkyHalf = -1;
+  private beta = 0;
+  private blueShift = 0;
 
   constructor(initialSeed = 140308, galNormal?: THREE.Vector3) {
     this.group.frustumCulled = false;
@@ -209,9 +195,7 @@ export class DeepSkyLandmarks {
   private clearActive(): void {
     for (const m of this.meshes) this.group.remove(m);
     for (const mat of this.materials) mat.dispose();
-    this.meshes.length = 0;
-    this.materials.length = 0;
-    this.activeTypes.length = 0;
+    this.meshes.length = 0; this.materials.length = 0; this.activeTypes.length = 0;
   }
 
   rebuild(seed: number, galNormal: THREE.Vector3): void {
@@ -248,10 +232,11 @@ export class DeepSkyLandmarks {
       const mat = new THREE.ShaderMaterial({
         uniforms: {
           uStarDir: { value: new THREE.Vector3(0, 0, -1) },
-          uGlare: { value: 0 },
-          uExposure: { value: 1.0 },
-          uSeed: { value: rng() * 41.7 },
-          uTilt: { value: rng() },
+          uBhDir: { value: this.bhDir },
+          uGlare: { value: 0 }, uExposure: { value: 1.0 },
+          uSeed: { value: rng() * 41.7 }, uTilt: { value: rng() },
+          uBhActive: { value: this.bhActive }, uCosSkyHalf: { value: this.cosSkyHalf },
+          uBeta: { value: this.beta }, uBlueShift: { value: this.blueShift },
         },
         vertexShader: DECAL_VERT,
         fragmentShader: FRAG_SHADERS[spec.type],
@@ -269,9 +254,7 @@ export class DeepSkyLandmarks {
       mesh.frustumCulled = false;
       mesh.renderOrder = -9;
       this.group.add(mesh);
-      this.meshes.push(mesh);
-      this.materials.push(mat);
-      this.activeTypes.push(spec.type);
+      this.meshes.push(mesh); this.materials.push(mat); this.activeTypes.push(spec.type);
     }
   }
 
@@ -280,6 +263,21 @@ export class DeepSkyLandmarks {
       mat.uniforms.uGlare.value = eGlare;
       (mat.uniforms.uStarDir.value as THREE.Vector3).copy(starDir);
       mat.uniforms.uExposure.value = exposure;
+    }
+  }
+
+  setWarp(warp: RelativisticWarpState): void {
+    this.bhActive = warp.bhActive;
+    this.cosSkyHalf = warp.cosSkyHalf;
+    this.beta = warp.beta;
+    this.blueShift = warp.blueShift;
+    this.bhDir.set(warp.bhDirX, warp.bhDirY, warp.bhDirZ);
+    for (const mat of this.materials) {
+      const u = mat.uniforms;
+      u.uBhActive.value = warp.bhActive;
+      u.uCosSkyHalf.value = warp.cosSkyHalf;
+      u.uBeta.value = warp.beta;
+      u.uBlueShift.value = warp.blueShift;
     }
   }
 

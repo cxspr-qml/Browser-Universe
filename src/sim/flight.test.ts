@@ -1,31 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { computeRelativisticWarpState, createRelativisticWarpState } from '../render/relativisticWarp';
 import type { ControlInput, Vec3d } from '../types/space';
 import {
-  AU_TO_U,
-  CRUISE_BASE,
-  CRUISE_MAX,
-  CRUISE_SLOPE,
-  R_STAR_DEFAULT_U,
-  SOI_BLEND_INNER,
-  SOI_ORBIT_MULT,
-  SOI_RADIUS_MULT,
-  SOLAR_AU_SLOTS,
+  AU_TO_U, BH_LOCK_RATIO, CRUISE_BASE, CRUISE_MAX, CRUISE_SLOPE, R_STAR_DEFAULT_U,
+  SOI_BLEND_INNER, SOI_ORBIT_MULT, SOI_RADIUS_MULT, SOLAR_AU_SLOTS, SURGE_DURATION_S,
 } from './constants';
 import {
-  MAX_GRAV_G,
-  computeAdaptiveCruiseSpeed,
-  createShipStateForSystem,
-  stepFlightPhysics,
+  BH_INFALL_FLOOR_RATIO, MAX_GRAV_G, STAR_FLOOR_U,
+  computeAdaptiveCruiseSpeed, createShipStateForSystem, stepFlightPhysics,
 } from './flightPhysics';
 import { generateSystemFromCoords } from './systemGen';
-import {
-  WARP_DURATION,
-  WARP_SWAP_TIME,
-  WarpController,
-} from './warpController';
+import { WARP_DURATION, WARP_SWAP_TIME, WarpController } from './warpController';
 
-const IDLE_INPUT: ControlInput = { stickX: 0, stickY: 0, engineOn: false };
+const IDLE_INPUT: ControlInput = { stickX: 0, stickY: 0, engineOn: false, throttle: 0, surgeTrigger: false };
 
 function assertClose(actual: number, expected: number, eps: number, msg?: string): void {
   assert.ok(
@@ -143,8 +131,10 @@ test('ship-only gravity accelerates ship while leaving stars and planets strictl
   state.posX = star.radius * 1.8;
   state.posY = 0;
   state.posZ = 0;
+  let fellFast = false;
   for (let i = 0; i < 600 / 0.05; i++) {
     stepFlightPhysics(state, IDLE_INPUT, sys, i * 0.05, 0.05);
+    if (i === 40 && Math.hypot(state.velX, state.velY, state.velZ) > 0) fellFast = true;
   }
 
   const starPosAfter: Vec3d = { x: 0, y: 0, z: 0 };
@@ -152,15 +142,13 @@ test('ship-only gravity accelerates ship while leaving stars and planets strictl
   star.getPosition(600, starPosAfter);
   pl.getPosition(600, plPosAfter);
 
-  assert.equal(starPosAfter.x, 0);
-  assert.equal(starPosAfter.y, 0);
-  assert.equal(starPosAfter.z, 0);
-  assert.equal(plPosAfter.x, plPosBefore.x);
-  assert.equal(plPosAfter.y, plPosBefore.y);
-  assert.equal(plPosAfter.z, plPosBefore.z);
+  assert.equal(starPosAfter.x, 0); assert.equal(starPosAfter.y, 0); assert.equal(starPosAfter.z, 0);
+  assert.equal(plPosAfter.x, plPosBefore.x); assert.equal(plPosAfter.y, plPosBefore.y); assert.equal(plPosAfter.z, plPosBefore.z);
   assert.ok(state.gravG > 0, 'ship feels positive gravity');
   assert.ok(state.gravG <= MAX_GRAV_G + 1e-6, 'gravity clamped to MAX_GRAV_G');
-  assert.ok(Math.hypot(state.velX, state.velY, state.velZ) > 0, 'ship velocity changed under gravity');
+  assert.ok(fellFast, 'ship accelerated inward under gravity');
+  assert.equal(state.cushionActive, true, 'ship rests on non-penetrating photosphere floor');
+  assertClose(Math.hypot(state.posX, state.posY, state.posZ), star.radius + STAR_FLOOR_U, 1e-3);
   assert.ok(Number.isFinite(state.posX) && Number.isFinite(state.posY) && Number.isFinite(state.posZ));
 });
 
@@ -170,21 +158,20 @@ test('black hole updates starLightDir toward origin and zero-distance heat push 
   const bh = bhSys.blackHole;
   const bhState = createShipStateForSystem(bhSys);
 
-  bhState.posX = 5000;
-  bhState.posY = 0;
-  bhState.posZ = 0;
+  bhState.posX = 5000; bhState.posY = 0; bhState.posZ = 0;
   stepFlightPhysics(bhState, IDLE_INPUT, bhSys, 0, 0.016);
   assertClose(bhState.starLightDirX, -1, 1e-5);
   assertClose(bhState.starLightDirY, 0, 1e-5);
   assertClose(bhState.starLightDirZ, 0, 1e-5);
 
-  bhState.posX = 0;
-  bhState.posY = 0;
-  bhState.posZ = 0;
+  bhState.posX = 0; bhState.posY = 0; bhState.posZ = 0;
+  bhState.velX = 0; bhState.velY = 0; bhState.velZ = 0;
   stepFlightPhysics(bhState, IDLE_INPUT, bhSys, 0, 0.016);
   assert.equal(bhState.cushionActive, true);
+  assert.equal(bhState.horizonLocked, true);
+  assert.equal(bhState.infallDarkness, 1.0);
   assert.ok(Number.isFinite(bhState.posX) && Number.isFinite(bhState.posY) && Number.isFinite(bhState.posZ));
-  assert.ok(bhState.posZ < -(bh.radius + 100));
+  assertClose(Math.hypot(bhState.posX, bhState.posY, bhState.posZ), bh.radius * BH_INFALL_FLOOR_RATIO, 1e-4);
   assertClose(bhState.starLightDirX, 0, 1e-5);
   assertClose(bhState.starLightDirY, 0, 1e-5);
   assertClose(bhState.starLightDirZ, -1, 1e-5);
@@ -192,13 +179,11 @@ test('black hole updates starLightDir toward origin and zero-distance heat push 
   const starSys = generateSystemFromCoords(14, -3, 8, 'single');
   const star = starSys.stars[0];
   const starState = createShipStateForSystem(starSys);
-  starState.posX = 0;
-  starState.posY = 0;
-  starState.posZ = 0;
+  starState.posX = 0; starState.posY = 0; starState.posZ = 0;
   stepFlightPhysics(starState, IDLE_INPUT, starSys, 0, 0.016);
   assert.equal(starState.cushionActive, true);
   assert.ok(Number.isFinite(starState.posX) && Number.isFinite(starState.posY) && Number.isFinite(starState.posZ));
-  assert.ok(starState.posZ < -star.radius);
+  assertClose(Math.hypot(starState.posX, starState.posY, starState.posZ), star.radius + STAR_FLOOR_U, 1e-4);
 });
 
 for (const baseFov of [60, 68]) {
@@ -206,33 +191,21 @@ for (const baseFov of [60, 68]) {
     const ctrl = new WarpController();
     assert.equal(ctrl.isActive(), false);
     assert.equal(ctrl.update(0.016, baseFov).snapshot.fov, baseFov);
-
     assert.equal(ctrl.trigger(14, -3, 8, 0, 0, baseFov), true);
     assert.equal(ctrl.snapshot.phase, 'spool');
     assertClose(ctrl.snapshot.fov, baseFov, 1e-6);
     assert.equal(ctrl.trigger(14, -3, 8, 0, 0, baseFov), false);
 
-    let prevFov = ctrl.snapshot.fov;
-    let swapCount = 0;
-    let swapElapsed = -1;
+    let prevFov = ctrl.snapshot.fov; let swapCount = 0; let swapElapsed = -1;
     const dt = 0.02;
-
     for (let step = 0; step < Math.ceil((WARP_DURATION + 0.5) / dt); step++) {
       const res = ctrl.update(dt, baseFov);
-      if (res.swapNow) {
-        swapCount += 1;
-        swapElapsed = res.snapshot.elapsed;
-      }
-      assert.ok(
-        Math.abs(res.snapshot.fov - prevFov) < 2.5,
-        `FOV jumped from ${prevFov} to ${res.snapshot.fov} at t=${res.snapshot.elapsed}`
-      );
+      if (res.swapNow) { swapCount += 1; swapElapsed = res.snapshot.elapsed; }
+      assert.ok(Math.abs(res.snapshot.fov - prevFov) < 2.5, `FOV jumped from ${prevFov} to ${res.snapshot.fov}`);
       prevFov = res.snapshot.fov;
     }
-
     assert.equal(swapCount, 1);
-    assert.ok(swapElapsed >= WARP_SWAP_TIME - 1e-6);
-    assert.ok(swapElapsed < WARP_SWAP_TIME + dt + 1e-6);
+    assert.ok(swapElapsed >= WARP_SWAP_TIME - 1e-6 && swapElapsed < WARP_SWAP_TIME + dt + 1e-6);
     assert.equal(ctrl.getPhase(), 'idle');
     assertClose(ctrl.snapshot.fov, baseFov, 1e-6);
     assert.equal(ctrl.snapshot.warpPulse, 0);
@@ -246,25 +219,67 @@ test('WarpController is C0 continuous across tunnel->arrive boundary at t=2.2s a
   const baseFov = 60;
   const idleTick = ctrl.update(0.016, baseFov);
   assert.equal(ctrl.trigger(0, 0, 0, 0, 0, baseFov), true);
-
   for (let i = 0; i < 43; i++) ctrl.update(0.05, baseFov);
   ctrl.update(0.04, baseFov);
   const before = ctrl.update(0.009, baseFov);
-  assert.equal(before, idleTick, 'update() must reuse tickOut wrapper');
-  assert.equal(before.snapshot.phase, 'tunnel');
+  assert.equal(before, idleTick); assert.equal(before.snapshot.phase, 'tunnel');
   assertClose(before.snapshot.elapsed, 2.199, 1e-6);
-  const fovBefore = before.snapshot.fov;
-  const pulseBefore = before.snapshot.warpPulse;
-  const streakBefore = before.snapshot.streakStrength;
-  const flashBefore = before.snapshot.flashAlpha;
-
+  const fovB = before.snapshot.fov, pB = before.snapshot.warpPulse, sB = before.snapshot.streakStrength, fB = before.snapshot.flashAlpha;
   const after = ctrl.update(0.002, baseFov);
-  assert.equal(after, idleTick, 'update() must reuse tickOut wrapper');
-  assert.equal(after.snapshot.phase, 'arrive');
+  assert.equal(after, idleTick); assert.equal(after.snapshot.phase, 'arrive');
   assertClose(after.snapshot.elapsed, 2.201, 1e-6);
-  assertClose(after.snapshot.fov, fovBefore, 0.05, 'fov continuity at 2.2s');
-  assertClose(after.snapshot.warpPulse, pulseBefore, 0.01, 'warpPulse continuity at 2.2s');
-  assertClose(after.snapshot.streakStrength, streakBefore, 0.01, 'streakStrength continuity at 2.2s');
-  assertClose(after.snapshot.flashAlpha, flashBefore, 0.01, 'flashAlpha continuity at 2.2s');
-  assertClose(after.snapshot.flashAlpha, 0, 1e-6, 'flashAlpha stays zero after tunnel');
+  assertClose(after.snapshot.fov, fovB, 0.05); assertClose(after.snapshot.warpPulse, pB, 0.01);
+  assertClose(after.snapshot.streakStrength, sB, 0.01); assertClose(after.snapshot.flashAlpha, fB, 0.01);
+  assertClose(after.snapshot.flashAlpha, 0, 1e-6);
+});
+
+test('Citardauq ray-sphere term stays accurate at h/R = 1e-8 without cancellation', () => {
+  for (const r of [2800, 10000]) {
+    const hR = 1e-8, h = hR * r, cR = (h * (2 * r + h)) / (r * r), k = 1 + hR, bR = -k;
+    const tNearR = cR / Math.max(1e-12, -bR + Math.sqrt(Math.max(0, bR * bR - cR)));
+    assert.ok(Number.isFinite(tNearR) && Math.abs(tNearR - hR) / hR < 1e-6, `R=${r} tNearR=${tNearR}`);
+    assert.ok(-Math.sqrt(cR) / k - (-1) > 0, 'nadir must lie strictly inside star disc');
+  }
+});
+
+test('Paczynski-Wiita lockout traps 0.99c inside 1.0203 r_s and Escape Surge clears > 1.5 r_s', () => {
+  const sys = generateSystemFromCoords(14, -3, 8, 'blackhole');
+  assert.ok(sys.blackHole !== null);
+  const bh = sys.blackHole;
+  const locked = createShipStateForSystem(sys);
+  locked.posX = 0; locked.posY = 0; locked.posZ = -(bh.radius * 0.95);
+  locked.yaw = 0; locked.pitch = 0; // faces -Z (straight outward from origin)
+  const fullThrottle: ControlInput = { stickX: 0, stickY: 0, engineOn: true, throttle: 0.99, surgeTrigger: false };
+  for (let i = 0; i < 60; i++) stepFlightPhysics(locked, fullThrottle, sys, i * 0.05, 0.05);
+  assert.equal(locked.horizonLocked, true);
+  assert.ok(locked.bhRadiusRatio <= BH_LOCK_RATIO + 1e-6, `ratio=${locked.bhRadiusRatio}`);
+  assert.ok(locked.velZ >= -1e-6, `outward velZ=${locked.velZ}`);
+
+  const surgeFire: ControlInput = { stickX: 0, stickY: 0, engineOn: true, throttle: 0.99, surgeTrigger: true };
+  stepFlightPhysics(locked, surgeFire, sys, 3.0, 0.05);
+  for (let i = 1; i < Math.ceil((SURGE_DURATION_S + 0.2) / 0.05); i++) {
+    stepFlightPhysics(locked, fullThrottle, sys, 3.0 + i * 0.05, 0.05);
+  }
+  assert.equal(locked.horizonLocked, false);
+  assert.ok(locked.bhRadiusRatio > 1.5, `post-surge ratio=${locked.bhRadiusRatio}`);
+});
+
+test('SR aberration beta=0.99 and GR cosSkyHalf progress monotonically across 20, 1.5, 1.0, 0.8 r_s', () => {
+  const out = createRelativisticWarpState();
+  computeRelativisticWarpState(0, 0, -CRUISE_MAX, CRUISE_MAX, CRUISE_MAX, 20000, 1000, 0, 0, -1, out);
+  assertClose(out.beta, 0.99, 1e-6);
+  assertClose(out.invGamma, Math.sqrt(1 - 0.99 * 0.99), 1e-6);
+  assertClose(out.fovBoostDeg, 16 * 0.99 * 0.99, 1e-6);
+  assertClose(out.cosSkyHalf, -1.0, 1e-6);
+
+  const cosAt = (ratio: number): number => {
+    computeRelativisticWarpState(0, 0, 0, 0, CRUISE_MAX, ratio * 1000, 1000, 0, 0, -1, out);
+    return out.cosSkyHalf;
+  };
+  const c20 = cosAt(20), c15 = cosAt(1.5), c10 = cosAt(1.0), c08 = cosAt(0.8);
+  assertClose(c20, -1.0, 1e-6);
+  assertClose(c15, 0.0, 0.02);
+  assertClose(c10, 1.0, 1e-6);
+  assertClose(c08, 1.0, 1e-6);
+  assert.ok(c20 < c15 && c15 < c10 && c10 <= c08);
 });

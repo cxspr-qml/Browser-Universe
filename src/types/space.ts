@@ -22,6 +22,7 @@ export interface StarSpec {
   weight: number;
   luminosity: number;
   radiusScale: number;
+  massScale: number;
   logG: number;
   isGiant?: boolean;
   coreColor: string;
@@ -160,6 +161,8 @@ export interface ControlInput {
   stickX: number;
   stickY: number;
   engineOn: boolean;
+  throttle: number;
+  surgeTrigger: boolean;
 }
 
 export interface ShipState {
@@ -182,6 +185,14 @@ export interface ShipState {
   speed: number;
   targetSpeed: number;
   throttleBlend: number;
+  throttle: number;
+  beta: number;
+  surgeTimer: number;
+  surgeCooldown: number;
+  surgeArmed: boolean;
+  horizonLocked: boolean;
+  bhRadiusRatio: number;
+  infallDarkness: number;
   gravPullX: number;
   gravPullY: number;
   gravPullZ: number;

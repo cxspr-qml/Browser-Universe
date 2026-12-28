@@ -208,7 +208,7 @@ export function generateSystem(seed: number, typeOverride?: SystemArchetype): St
     const baseSpec = pickStarSpec(rng());
     const spec = rng() < 0.07 ? applyGiantPreset(baseSpec) : baseSpec;
     const r = clamp(R_STAR_DEFAULT_U * spec.radiusScale * (0.94 + rng() * 0.12), STAR_RADIUS_MIN_U, STAR_RADIUS_MAX_U);
-    stars.push(makeStar('star-a', `${sysName} A`, spec, r, 1.0, 0, 0, 0, 0.015 + rng() * 0.02, rng() * 100));
+    stars.push(makeStar('star-a', `${sysName} A`, spec, r, spec.massScale, 0, 0, 0, 0.015 + rng() * 0.02, rng() * 100));
     totalLum = spec.luminosity; badge = spec.isGiant ? `${spec.cls}-GIANT` : `${spec.cls}-STAR`;
   } else if (archetype === 'binary') {
     const pairs: [StarBody['cls'], StarBody['cls']][] = [['B', 'K'], ['A', 'M'], ['O', 'G'], ['F', 'K']];
@@ -217,7 +217,7 @@ export function generateSystem(seed: number, typeOverride?: SystemArchetype): St
     // Cap binary radii so photospheres keep clear separation inside BINARY_SEPARATION_U.
     const rA = clamp(R_STAR_DEFAULT_U * specA.radiusScale * 0.82, STAR_RADIUS_MIN_U, 6200);
     const rB = clamp(R_STAR_DEFAULT_U * specB.radiusScale * 0.78, STAR_RADIUS_MIN_U, Math.max(STAR_RADIUS_MIN_U, BINARY_SEPARATION_U * 0.78 - rA));
-    const mA = 1.35 + rng() * 0.45, mB = 0.55 + rng() * 0.35;
+    const mA = clamp(specA.massScale, 0.5, 3.2) * (0.92 + rng() * 0.16), mB = clamp(specB.massScale, 0.25, 1.8) * (0.92 + rng() * 0.16);
     massScale = (mA + mB) / 1.5; totalLum = specA.luminosity + specB.luminosity;
     const { rA: orbA, rB: orbB } = evalBinaryOrbitRadii(BINARY_SEPARATION_U, mA, mB);
     const omegaBin = computeOrbitalOmega(BINARY_SEPARATION_U, massScale) * 0.18, thetaBin = 0.25 + rng() * 0.5;
@@ -228,7 +228,7 @@ export function generateSystem(seed: number, typeOverride?: SystemArchetype): St
     const bhRadius = 850 + Math.round(rng() * 350);
     blackHole = {
       id: 'bh-core', name: `${sysName} SINGULARITY`, radius: bhRadius,
-      soiRadius: Math.max(SOI_RADIUS_MULT * bhRadius, 4800), mass: 2.2,
+      soiRadius: Math.max(SOI_RADIUS_MULT * bhRadius, 4800), mass: 14.0,
       discInnerR: Math.round(bhRadius * 1.65), discOuterR: Math.round(bhRadius * 4.95), tiltX: 0.38, tiltZ: -0.18,
       colorA: [1.0, 0.82, 0.48], colorB: [0.95, 0.40, 0.16], seed: rng() * 100,
       getPosition: (_t, out) => ((out.x = 0), (out.y = 0), (out.z = 0), out),

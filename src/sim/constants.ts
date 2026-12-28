@@ -40,3 +40,11 @@ export const MAX_C_FRACTION = 0.99;
 export const FROST_LINE_BASE_AU = 2.7;
 export const STAR_RADIUS_MIN_U = 3000;
 export const STAR_RADIUS_MAX_U = 10000;
+
+export const THROTTLE_DETENTS = [0, 0.25, 0.5, 0.75, 0.9, 0.99] as const;
+// Exact GR escape cutoff where radial escape velocity equals 0.99c.
+export const BH_LOCK_RATIO = 1 / (0.99 * 0.99);
+export const SURGE_DURATION_S = 1.6;
+export const SURGE_COOLDOWN_S = 4.0;
+export const SURGE_IMPULSE_U = 120000;
+export const MAX_REL_FOV_BOOST_DEG = 16.0;

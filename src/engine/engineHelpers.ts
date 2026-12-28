@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createStarDustMaterial } from '../render/dustShader';
-import type { SystemArchetype } from '../types/space';
+import { computeGlareState, type GlareState } from '../render/glareState';
+import type { StarSystem, SystemArchetype, Vec3d } from '../types/space';
 
 export interface StarDustField {
   points: THREE.Points;
@@ -60,4 +61,63 @@ export function readInitialArchetypeOverride(): SystemArchetype | undefined {
     return undefined;
   }
   return undefined;
+}
+
+export function updateDominantGlare(
+  system: StarSystem,
+  simTime: number,
+  shipX: number,
+  shipY: number,
+  shipZ: number,
+  camFwd: THREE.Vector3,
+  scratchWp: Vec3d,
+  outStarDir: THREE.Vector3,
+  outGlare: GlareState
+): GlareState {
+  if (system.stars.length === 0) {
+    if (system.blackHole) {
+      system.blackHole.getPosition(simTime, scratchWp);
+      const dx = scratchWp.x - shipX;
+      const dy = scratchWp.y - shipY;
+      const dz = scratchWp.z - shipZ;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > 1e-4) outStarDir.set(dx / dist, dy / dist, dz / dist);
+      else outStarDir.set(0, 0, -1);
+    } else {
+      outStarDir.set(0, 0, -1);
+    }
+    return computeGlareState(1, 1, 0, 'BH', 0, outGlare);
+  }
+
+  let bestIdx = 0;
+  let bestScore = -1;
+  let bestDist = 1;
+  let bestDx = 0;
+  let bestDy = 0;
+  let bestDz = -1;
+
+  for (let i = 0; i < system.stars.length; i++) {
+    const st = system.stars[i];
+    st.getPosition(simTime, scratchWp);
+    const dx = scratchWp.x - shipX;
+    const dy = scratchWp.y - shipY;
+    const dz = scratchWp.z - shipZ;
+    const dist = Math.hypot(dx, dy, dz);
+    const score = st.luminosity / Math.max(1, dist * dist);
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+      bestDist = dist;
+      bestDx = dx;
+      bestDy = dy;
+      bestDz = dz;
+    }
+  }
+
+  if (bestDist > 1e-4) outStarDir.set(bestDx / bestDist, bestDy / bestDist, bestDz / bestDist);
+  else outStarDir.set(0, 0, -1);
+
+  const dom = system.stars[bestIdx];
+  const viewDotStar = camFwd.dot(outStarDir);
+  return computeGlareState(bestDist, dom.radius, dom.luminosity, dom.cls, viewDotStar, outGlare);
 }

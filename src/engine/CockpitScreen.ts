@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AU_TO_U, CRUISE_MAX } from '../sim/constants';
+import { AU_TO_U, CRUISE_MAX, MAX_C_FRACTION } from '../sim/constants';
 import type { ShipState, StarSystem, WarpSnapshot } from '../types/space';
 
 const WIDTH = 512;
@@ -8,8 +8,9 @@ const UPDATE_INTERVAL = 0.1;
 const LOG_MAX_SPEED = Math.log10(1 + CRUISE_MAX);
 const AU_DISPLAY_THRESHOLD = AU_TO_U * 0.1;
 
-function formatSpeed(speed: number): string {
-  return Math.round(Math.max(0, speed)).toLocaleString('en-US');
+function formatSpeedC(speed: number): string {
+  const cFrac = Math.min(MAX_C_FRACTION, (Math.max(0, speed) / CRUISE_MAX) * MAX_C_FRACTION);
+  return cFrac.toFixed(2);
 }
 
 function formatDistance(dist: number): string {
@@ -115,10 +116,10 @@ export class CockpitScreen {
       ctx.fillText('CUSHION', 310, 41);
     }
 
-    // Hero speed readout sized dynamically so 5-6 digit speeds stay clear of the U/S label.
+    // Hero speed readout mapped cleanly to 0.00c..0.99c inside the existing box.
     const showSpd = state.activeFrame.blend > 0.2 ? state.relSpeed : state.speed;
-    const speedStr = isWarping ? '---' : formatSpeed(showSpd);
-    const speedFontPx = speedStr.length <= 4 ? 54 : speedStr.length <= 5 ? 46 : speedStr.length <= 6 ? 40 : 35;
+    const speedStr = isWarping ? '---' : formatSpeedC(showSpd);
+    const speedFontPx = speedStr.length <= 4 ? 52 : 48;
     ctx.textAlign = 'left';
     ctx.font = `700 ${speedFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = isWarping ? '#a5f3fc' : '#f1f5f9';
@@ -126,7 +127,7 @@ export class CockpitScreen {
 
     ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillStyle = '#7dd3fc';
-    ctx.fillText('U/S', 202, 92);
+    ctx.fillText('c', 202, 92);
     ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
     ctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillText(state.activeFrame.blend > 0.2 ? 'SOI REL VEL' : 'VELOCITY', 202, 112);

@@ -1,18 +1,22 @@
 import * as THREE from 'three';
 import { CockpitFreeLook } from '../cockpit/cockpitFreeLook';
+import type { GlareState } from '../render/glareState';
 import { SystemRenderer } from '../render/systemRenderer';
 import { WarpStreaks } from '../render/warpStreaks';
+import { DeepSkyLandmarks } from '../shaders/deepSkyLandmarks';
 import { bakeMilkyWaySky, type BakedSky } from '../shaders/milkyWay';
+import { InstancedStarfield } from '../shaders/starfield';
 import { SPACE_FAR, SPACE_NEAR } from '../sim/constants';
 import { createShipStateForSystem, stepFlightPhysics } from '../sim/flightPhysics';
 import { generateSystemFromCoords } from '../sim/systemGen';
 import { WarpController } from '../sim/warpController';
-import type { ShipState, StarSystem } from '../types/space';
+import type { ShipState, StarSystem, Vec3d } from '../types/space';
 import { CockpitRig } from './CockpitRig';
 import {
   buildStarDustField,
   detectSoftwareGl,
   readInitialArchetypeOverride,
+  updateDominantGlare,
   type StarDustField,
 } from './engineHelpers';
 import { InputController } from './InputController';
@@ -27,6 +31,8 @@ export class UniverseEngine {
   private readonly spaceScene: THREE.Scene;
   private readonly spaceCamera: THREE.PerspectiveCamera;
   private readonly sky: BakedSky;
+  private readonly starfield: InstancedStarfield;
+  private readonly landmarks: DeepSkyLandmarks;
   private readonly dust: StarDustField;
   private readonly sysRenderer: SystemRenderer;
   private readonly warpStreaks: WarpStreaks;
@@ -41,6 +47,10 @@ export class UniverseEngine {
   private readonly scratchQuat = new THREE.Quaternion();
   private readonly scratchLeadQuat = new THREE.Quaternion();
   private readonly scratchEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly scratchCamFwd = new THREE.Vector3(0, 0, -1);
+  private readonly scratchStarDir = new THREE.Vector3(0, 0, -1);
+  private readonly scratchWp: Vec3d = { x: 0, y: 0, z: 0 };
+  private readonly glareState: GlareState = { eGlare: 0, exposure: 1.0, magLimit: 6.5, veilStrength: 0 };
 
   private rafId = 0;
   private timeoutId = 0;
@@ -82,20 +92,25 @@ export class UniverseEngine {
     this.spaceCamera = new THREE.PerspectiveCamera(this.baseFov, aspect, SPACE_NEAR, SPACE_FAR);
     this.spaceCamera.position.set(0, 0, 0);
 
-    this.sky = bakeMilkyWaySky(this.renderer);
+    const initialOverride = readInitialArchetypeOverride();
+    this.system = generateSystemFromCoords(14, -3, 8, initialOverride ?? 'single');
+    this.state = createShipStateForSystem(this.system);
+
+    this.sky = bakeMilkyWaySky(this.renderer, this.system.seed);
+    this.sky.mesh.rotation.set(0, 0, 0);
     this.spaceScene.add(this.sky.mesh);
+    const galNormal = this.sky.getGalacticNormal();
+    this.starfield = new InstancedStarfield(this.system.seed, galNormal);
+    this.spaceScene.add(this.starfield.mesh);
+    this.landmarks = new DeepSkyLandmarks(this.system.seed, galNormal);
+    this.spaceScene.add(this.landmarks.group);
     this.dust = buildStarDustField();
     this.spaceScene.add(this.dust.points);
     this.sysRenderer = new SystemRenderer();
     this.spaceScene.add(this.sysRenderer.root);
+    this.sysRenderer.loadSystem(this.system, this.isHighEnd);
     this.warpStreaks = new WarpStreaks();
     this.spaceScene.add(this.warpStreaks.lines);
-
-    const initialOverride = readInitialArchetypeOverride();
-    this.system = generateSystemFromCoords(14, -3, 8, initialOverride ?? 'single');
-    this.state = createShipStateForSystem(this.system);
-    this.sysRenderer.loadSystem(this.system, this.isHighEnd);
-    this.applySkyRotation(this.system.gx, this.system.gy, this.system.gz);
 
     // Cockpit stage shares the baked Milky Way cubemap so reflections stay static-cost.
     this.cockpit = new CockpitRig(aspect, this.sky.cubeTarget.texture);
@@ -120,17 +135,17 @@ export class UniverseEngine {
     this.tick();
   }
 
-  private applySkyRotation(gx: number, gy: number, gz: number): void {
-    this.sky.mesh.rotation.set(gy * 0.24 + gz * 0.09, gx * 0.31 + gz * 0.14, gx * 0.06);
-  }
-
   private swapToNewSystem(gx: number, gy: number, gz: number): void {
     this.sysRenderer.clearSystem();
     this.system = generateSystemFromCoords(gx, gy, gz);
     this.simTime = 0;
     this.state = createShipStateForSystem(this.system);
     this.sysRenderer.loadSystem(this.system, this.isHighEnd);
-    this.applySkyRotation(gx, gy, gz);
+    this.sky.triggerRebake(this.system.seed);
+    this.sky.mesh.rotation.set(0, 0, 0);
+    const galNormal = this.sky.getGalacticNormal();
+    this.starfield.rebuild(this.system.seed, galNormal);
+    this.landmarks.rebuild(this.system.seed, galNormal);
     this.freeLook.resetOrientation();
     stepFlightPhysics(this.state, this.input.sample(), this.system, 0, 0.016);
   }
@@ -155,6 +170,9 @@ export class UniverseEngine {
       forceScreen = true;
     }
 
+    // Amortize incoming cubemap bakes across 6 frames (1 face/frame) before space render.
+    this.sky.updateBake(this.renderer);
+
     const w = warpTick.snapshot;
     const s = this.state;
     this.freeLook.update(dt, this.input.isStickActive() || w.phase !== 'idle');
@@ -172,12 +190,24 @@ export class UniverseEngine {
     this.scratchEuler.set(s.leadPitch, s.leadYaw, 0, 'YXZ');
     this.scratchLeadQuat.setFromEuler(this.scratchEuler);
     this.spaceCamera.quaternion.copy(this.scratchQuat).multiply(this.freeLook.quat).multiply(this.scratchLeadQuat);
+    this.scratchCamFwd.set(0, 0, -1).applyQuaternion(this.spaceCamera.quaternion);
+
+    const g = updateDominantGlare(
+      this.system, this.simTime, s.posX, s.posY, s.posZ,
+      this.scratchCamFwd, this.scratchWp, this.scratchStarDir, this.glareState
+    );
+    const viewPxW = Math.max(1, this.renderer.domElement.width);
+    const viewPxH = Math.max(1, this.renderer.domElement.height);
+
+    this.sky.setGlare(g.eGlare, this.scratchStarDir, g.exposure);
+    this.starfield.setGlare(g.magLimit, g.exposure, viewPxW, viewPxH, w.fov);
+    this.landmarks.setGlare(g.eGlare, this.scratchStarDir, g.exposure);
+    this.sysRenderer.setExposure(g.exposure, g.veilStrength, g.magLimit);
 
     this.dust.mat.uniforms.uOffset.value.set(s.posX, s.posY, s.posZ);
     const speedFactor = Math.min(1.0, Math.log1p(Math.max(0, s.speed) / 300) / Math.log1p(2000));
     this.dust.mat.uniforms.uSpeedStretch.value = Math.min(1.0, speedFactor + w.streakStrength * 0.6);
 
-    const viewPxH = Math.max(1, this.renderer.domElement.height);
     this.sysRenderer.update(s.posX, s.posY, s.posZ, this.spaceCamera.quaternion, this.simTime, this.elapsed, dt, viewPxH, w.fov);
     this.warpStreaks.update(w.streakStrength, this.spaceCamera.quaternion, this.elapsed);
     this.cockpit.updateEnvRotation(this.sky.mesh.quaternion, this.scratchQuat);
@@ -196,6 +226,9 @@ export class UniverseEngine {
     d.nearest = this.state.nearestName;
     d.gravG = this.state.gravG.toFixed(2);
     d.soi = this.state.activeFrame.bodyId ?? '';
+    d.glare = this.glareState.eGlare.toFixed(2);
+    d.magLimit = this.glareState.magLimit.toFixed(2);
+    d.landmarks = this.landmarks.getActiveTypes().join(',');
   }
 
   private render(): void {
@@ -255,6 +288,8 @@ export class UniverseEngine {
     this.warpStreaks.dispose();
     this.dust.geo.dispose();
     this.dust.mat.dispose();
+    this.starfield.dispose();
+    this.landmarks.dispose();
     this.sky.dispose();
     this.renderer.dispose();
   }

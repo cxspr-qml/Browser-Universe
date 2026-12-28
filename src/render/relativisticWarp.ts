@@ -1,6 +1,8 @@
 export interface RelativisticWarpState {
   beta: number;
   invGamma: number;
+  betaVis: number;
+  invGammaVis: number;
   velDirX: number;
   velDirY: number;
   velDirZ: number;
@@ -17,6 +19,8 @@ export interface RelativisticWarpState {
 const SQRT3_3_HALF = (3 * Math.sqrt(3)) / 2;
 const PHOTON_SPHERE_U = 2 / 3;
 const MAX_BETA = 0.99;
+const MAX_BETA_VIS = 0.78;
+const BETA_VIS_SCALE = 0.42;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -25,10 +29,48 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 export function createRelativisticWarpState(): RelativisticWarpState {
   return {
-    beta: 0, invGamma: 1, velDirX: 0, velDirY: 0, velDirZ: -1,
+    beta: 0, invGamma: 1, betaVis: 0, invGammaVis: 1,
+    velDirX: 0, velDirY: 0, velDirZ: -1,
     bhActive: 0, bhDirX: 0, bhDirY: 0, bhDirZ: -1,
     cosSkyHalf: -1, blueShift: 0, ringStrength: 0, fovBoostDeg: 0,
   };
+}
+
+export function aberrateDirFwd(
+  dx: number, dy: number, dz: number,
+  warp: RelativisticWarpState,
+  out: { x: number; y: number; z: number }
+): number {
+  const lenSq = dx * dx + dy * dy + dz * dz;
+  if (lenSq < 1e-12) {
+    out.x = 0; out.y = 0; out.z = -1;
+    return 1;
+  }
+  const invLen = 1 / Math.sqrt(lenSq);
+  const nx = dx * invLen;
+  const ny = dy * invLen;
+  const nz = dz * invLen;
+  const beta = warp.betaVis;
+  const ig = warp.invGammaVis;
+  if (beta <= 0.001) {
+    out.x = nx; out.y = ny; out.z = nz;
+    return 1;
+  }
+  const vx = warp.velDirX, vy = warp.velDirY, vz = warp.velDirZ;
+  const cp = nx * vx + ny * vy + nz * vz;
+  const denom = Math.max(1e-4, 1 + beta * cp);
+  const ax = ((nx - cp * vx) * ig + (cp + beta) * vx) / denom;
+  const ay = ((ny - cp * vy) * ig + (cp + beta) * vy) / denom;
+  const az = ((nz - cp * vz) * ig + (cp + beta) * vz) / denom;
+  const aLenSq = ax * ax + ay * ay + az * az;
+  if (aLenSq > 1e-12) {
+    const invA = 1 / Math.sqrt(aLenSq);
+    out.x = ax * invA; out.y = ay * invA; out.z = az * invA;
+  } else {
+    out.x = vx; out.y = vy; out.z = vz;
+  }
+  const obsCp = out.x * vx + out.y * vy + out.z * vz;
+  return ig / Math.max(0.08, 1 - beta * obsCp);
 }
 
 export function computeRelativisticWarpState(
@@ -39,8 +81,12 @@ export function computeRelativisticWarpState(
   out: RelativisticWarpState
 ): RelativisticWarpState {
   const beta = Math.min(MAX_BETA, (Math.max(0, speed) / Math.max(1e-3, cruiseMax)) * MAX_BETA);
+  // Saturate optical aberration at 0.78 so ~11% of the celestial sphere remains visible aft.
+  const betaVis = Math.min(MAX_BETA_VIS, MAX_BETA_VIS * Math.tanh(beta / BETA_VIS_SCALE));
   out.beta = beta;
   out.invGamma = Math.sqrt(Math.max(1e-4, 1 - beta * beta));
+  out.betaVis = betaVis;
+  out.invGammaVis = Math.sqrt(Math.max(1e-4, 1 - betaVis * betaVis));
   out.fovBoostDeg = 16.0 * beta * beta;
 
   const vLenSq = velX * velX + velY * velY + velZ * velZ;
@@ -92,14 +138,20 @@ highp vec3 applySRaberrationFwd(highp vec3 d, highp vec3 velDir, highp float bet
   highp vec3 dPerp = d - cp * velDir;
   return (dPerp * invGamma + (cp + beta) * velDir) / max(1e-4, 1.0 + beta * cp);
 }
-vec3 applyDopplerTint(vec3 col, float cp, float beta) {
-  highp float ig = sqrt(max(1e-4, 1.0 - beta * beta));
-  highp float dFac = ig / max(0.08, 1.0 - beta * cp);
-  float shift = clamp(log(dFac) * 0.28, -0.38, 0.42);
-  vec3 tint = shift >= 0.0
-    ? mix(vec3(1.0), vec3(0.70, 0.88, 1.18), shift)
-    : mix(vec3(1.0), vec3(1.18, 0.78, 0.52), -shift);
-  return col * tint * (1.0 + shift * 0.24);
+vec3 applyDopplerTint(vec3 col, float cp, float betaVis) {
+  highp float ig = sqrt(max(1e-4, 1.0 - betaVis * betaVis));
+  highp float dFac = ig / max(0.08, 1.0 - betaVis * cp);
+  float shift = clamp(log(dFac), -1.0, 1.0);
+  if (shift >= 0.0) {
+    float s = clamp(shift, 0.0, 1.0);
+    return col * mix(vec3(1.0), vec3(0.68, 0.88, 1.24), s) * (1.0 + 0.65 * s);
+  }
+  float r = min(1.0, -shift * 1.4);
+  float luma = dot(col, vec3(0.299, 0.587, 0.114));
+  // Cross-shift luminance into crimson and preserve visible aft floor above the ACES toe.
+  vec3 spectral = mix(col, vec3(luma * 1.35, luma * 0.28, luma * 0.18), r * 0.72);
+  vec3 crimsonBoost = vec3(luma * 0.42, luma * 0.05, luma * 0.03) * r;
+  return (spectral * mix(vec3(1.0), vec3(1.48, 0.36, 0.22), r) + crimsonBoost) * max(0.55, 1.0 + shift * 0.45);
 }
 float bhSkyWindowMask(highp vec3 d, highp vec3 bhDir, highp float cosSkyHalf) {
   if (cosSkyHalf <= -0.999) return 1.0;

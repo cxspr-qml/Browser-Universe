@@ -57,7 +57,7 @@ void main() {
   float energyScale = (idealCorePx / corePx) * (idealCorePx / corePx);
 
   float haloWeight = smoothstep(0.45, 0.95, normMag);
-  float quadRadiusPx = corePx * mix(2.0, 2.75, haloWeight);
+  float quadRadiusPx = corePx * mix(1.85, 2.35, haloWeight);
   vec2 ndcHalf = (vec2(quadRadiusPx) * 2.0) / max(vec2(1.0), uViewportSize);
 
   vec4 clipCenter = projectionMatrix * vec4(viewCenter, 1.0);
@@ -89,12 +89,11 @@ void main() {
   float r = length(vLocal);
   float u = r / max(0.01, vCoreNorm);
 
-  // Energy-conserving Airy disc approximation with faint first diffraction ring on bright stars.
-  float core = exp(-u * u * 1.95);
-  float rw = (u - 2.35) / 0.55;
-  float ring = 0.10 * exp(-rw * rw) * vHaloWeight;
-  float edgeFade = 1.0 - smoothstep(0.68, 1.0, r);
-  float psf = (core + ring) * edgeFade;
+  // Strictly monotonic PSF eliminates the detached bullseye ring artifact on bright stars.
+  float core = exp(-u * u * 2.15);
+  float skirt = 0.08 * exp(-u * 1.55) * vHaloWeight;
+  float edgeFade = 1.0 - smoothstep(0.72, 1.0, r);
+  float psf = (core + skirt) * edgeFade;
 
   vec3 hotTint = mix(vColor, vec3(1.0), smoothstep(0.55, 1.0, core) * 0.42);
   vec3 col = acesFilm(hotTint * (psf * vBrightness));
@@ -261,8 +260,8 @@ export class InstancedStarfield {
   setWarp(warp: RelativisticWarpState): void {
     const u = this.material.uniforms;
     this.velDir.set(warp.velDirX, warp.velDirY, warp.velDirZ);
-    u.uBeta.value = warp.beta;
-    u.uInvGamma.value = warp.invGamma;
+    u.uBeta.value = warp.betaVis;
+    u.uInvGamma.value = warp.invGammaVis;
     u.uBhActive.value = warp.bhActive;
     this.bhDir.set(warp.bhDirX, warp.bhDirY, warp.bhDirZ);
     u.uCosSkyHalf.value = warp.cosSkyHalf;

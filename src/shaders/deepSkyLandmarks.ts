@@ -50,7 +50,7 @@ float glareWash() {
   highp float cosT = max(0.0, dot(vd, normalize(uStarDir)));
   float w = clamp(1.0 - uGlare * (1.25 + 1.2 * cosT * cosT), 0.0, 1.0);
   float bhMask = uBhActive > 0.5 ? smoothstep(uCosSkyHalf - 0.08, uCosSkyHalf + 0.14, dot(vd, -uBhDir)) : 1.0;
-  float warpFade = (1.0 - smoothstep(0.55, 0.99, uBeta) * 0.55) * (1.0 - smoothstep(-0.9, 0.65, uCosSkyHalf) * 0.85);
+  float warpFade = (1.0 - smoothstep(0.45, 0.78, uBeta) * 0.55) * (1.0 - smoothstep(-0.9, 0.65, uCosSkyHalf) * 0.85);
   return w * w * bhMask * warpFade;
 }
 vec3 finishCol(vec3 c) { return acesFilm(mix(c, c * vec3(0.72, 0.90, 1.38), uBlueShift * 0.72) * uExposure); }`;
@@ -269,14 +269,14 @@ export class DeepSkyLandmarks {
   setWarp(warp: RelativisticWarpState): void {
     this.bhActive = warp.bhActive;
     this.cosSkyHalf = warp.cosSkyHalf;
-    this.beta = warp.beta;
+    this.beta = warp.betaVis;
     this.blueShift = warp.blueShift;
     this.bhDir.set(warp.bhDirX, warp.bhDirY, warp.bhDirZ);
     for (const mat of this.materials) {
       const u = mat.uniforms;
       u.uBhActive.value = warp.bhActive;
       u.uCosSkyHalf.value = warp.cosSkyHalf;
-      u.uBeta.value = warp.beta;
+      u.uBeta.value = warp.betaVis;
       u.uBlueShift.value = warp.blueShift;
     }
   }

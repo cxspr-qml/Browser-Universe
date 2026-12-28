@@ -273,8 +273,8 @@ export function bakeMilkyWaySky(renderer: THREE.WebGLRenderer, initialSeed = 140
     },
     setWarp(warp: RelativisticWarpState): void {
       const u = material.uniforms;
-      u.uBeta.value = warp.beta;
-      u.uInvGamma.value = warp.invGamma;
+      u.uBeta.value = warp.betaVis;
+      u.uInvGamma.value = warp.invGammaVis;
       velDirUniform.set(warp.velDirX, warp.velDirY, warp.velDirZ);
       u.uBhActive.value = warp.bhActive;
       bhDirUniform.set(warp.bhDirX, warp.bhDirY, warp.bhDirZ);

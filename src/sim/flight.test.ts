@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computeRelativisticWarpState, createRelativisticWarpState } from '../render/relativisticWarp';
+import { aberrateDirFwd, computeRelativisticWarpState, createRelativisticWarpState } from '../render/relativisticWarp';
 import type { ControlInput, Vec3d } from '../types/space';
 import {
-  AU_TO_U, BH_LOCK_RATIO, CRUISE_BASE, CRUISE_MAX, CRUISE_SLOPE, R_STAR_DEFAULT_U,
-  SOI_BLEND_INNER, SOI_ORBIT_MULT, SOI_RADIUS_MULT, SOLAR_AU_SLOTS, SURGE_DURATION_S,
+  AU_TO_U, BH_LOCK_RATIO, CRUISE_BASE, CRUISE_MAX, CRUISE_SLOPE, EXPAND_DURATION_S, R_STAR_DEFAULT_U,
+  RIM_EXIT_MAX_AU, RIM_EXIT_MIN_AU, SKIP_INTERVAL_S, SOI_BLEND_INNER, SOI_ORBIT_MULT, SOI_RADIUS_MULT,
+  SOLAR_AU_SLOTS, SURGE_DURATION_S,
 } from './constants';
 import {
   BH_INFALL_FLOOR_RATIO, MAX_GRAV_G, STAR_FLOOR_U,
   computeAdaptiveCruiseSpeed, createShipStateForSystem, stepFlightPhysics,
 } from './flightPhysics';
+import { InterstellarController } from './interstellarController';
 import { generateSystemFromCoords } from './systemGen';
 import { WARP_DURATION, WARP_SWAP_TIME, WarpController } from './warpController';
 
@@ -79,14 +81,10 @@ test('co-moving SOI applies exact analytic frame displacement across inner, mid,
   const planetSpeed = Math.hypot(vel.x, vel.y, vel.z);
 
   // Full carry strictly inside 0.75 * r_SOI.
-  const inner = createShipStateForSystem(sys);
-  const innerDist = rSoi * (SOI_BLEND_INNER - 0.15);
-  inner.posX = curr.x + innerDist;
-  inner.posY = curr.y;
-  inner.posZ = curr.z;
+  const inner = createShipStateForSystem(sys), innerDist = rSoi * (SOI_BLEND_INNER - 0.15);
+  inner.posX = curr.x + innerDist; inner.posY = curr.y; inner.posZ = curr.z;
   stepFlightPhysics(inner, IDLE_INPUT, sys, simTime, dt);
-  assert.equal(inner.activeFrame.bodyId, pl.id);
-  assertClose(inner.activeFrame.blend, 1.0, 1e-6);
+  assert.equal(inner.activeFrame.bodyId, pl.id); assertClose(inner.activeFrame.blend, 1.0, 1e-6);
   assertClose(inner.posX - (curr.x + innerDist) - inner.velX * dt, dxAnalytic, 1e-5);
   assertClose(inner.posY - curr.y - inner.velY * dt, dyAnalytic, 1e-5);
   assertClose(inner.posZ - curr.z - inner.velZ * dt, dzAnalytic, 1e-5);
@@ -94,27 +92,19 @@ test('co-moving SOI applies exact analytic frame displacement across inner, mid,
   assert.ok(inner.relSpeed < inner.speed * 0.2, 'relative speed excludes orbital frame carry');
 
   // Exact halfway blend at 0.875 * r_SOI.
-  const mid = createShipStateForSystem(sys);
-  const midDist = rSoi * 0.875;
-  mid.posX = curr.x + midDist;
-  mid.posY = curr.y;
-  mid.posZ = curr.z;
+  const mid = createShipStateForSystem(sys), midDist = rSoi * 0.875;
+  mid.posX = curr.x + midDist; mid.posY = curr.y; mid.posZ = curr.z;
   stepFlightPhysics(mid, IDLE_INPUT, sys, simTime, dt);
-  assert.equal(mid.activeFrame.bodyId, pl.id);
-  assertClose(mid.activeFrame.blend, 0.5, 1e-6);
+  assert.equal(mid.activeFrame.bodyId, pl.id); assertClose(mid.activeFrame.blend, 0.5, 1e-6);
   assertClose(mid.posX - (curr.x + midDist) - mid.velX * dt, dxAnalytic * 0.5, 1e-5);
   assertClose(mid.posY - curr.y - mid.velY * dt, dyAnalytic * 0.5, 1e-5);
   assertClose(mid.posZ - curr.z - mid.velZ * dt, dzAnalytic * 0.5, 1e-5);
 
   // Zero carry outside r_SOI.
-  const outer = createShipStateForSystem(sys);
-  const outerDist = rSoi * 1.15;
-  outer.posX = curr.x + outerDist;
-  outer.posY = curr.y;
-  outer.posZ = curr.z;
+  const outer = createShipStateForSystem(sys), outerDist = rSoi * 1.15;
+  outer.posX = curr.x + outerDist; outer.posY = curr.y; outer.posZ = curr.z;
   stepFlightPhysics(outer, IDLE_INPUT, sys, simTime, dt);
-  assert.equal(outer.activeFrame.bodyId, null);
-  assert.equal(outer.activeFrame.blend, 0);
+  assert.equal(outer.activeFrame.bodyId, null); assert.equal(outer.activeFrame.blend, 0);
   assertClose(outer.posX - (curr.x + outerDist) - outer.velX * dt, 0, 1e-6);
   assertClose(outer.speed, outer.relSpeed, 1e-6);
 });
@@ -160,25 +150,16 @@ test('black hole updates starLightDir toward origin and zero-distance heat push 
 
   bhState.posX = 5000; bhState.posY = 0; bhState.posZ = 0;
   stepFlightPhysics(bhState, IDLE_INPUT, bhSys, 0, 0.016);
-  assertClose(bhState.starLightDirX, -1, 1e-5);
-  assertClose(bhState.starLightDirY, 0, 1e-5);
-  assertClose(bhState.starLightDirZ, 0, 1e-5);
+  assertClose(bhState.starLightDirX, -1, 1e-5); assertClose(bhState.starLightDirY, 0, 1e-5); assertClose(bhState.starLightDirZ, 0, 1e-5);
 
-  bhState.posX = 0; bhState.posY = 0; bhState.posZ = 0;
-  bhState.velX = 0; bhState.velY = 0; bhState.velZ = 0;
+  bhState.posX = 0; bhState.posY = 0; bhState.posZ = 0; bhState.velX = 0; bhState.velY = 0; bhState.velZ = 0;
   stepFlightPhysics(bhState, IDLE_INPUT, bhSys, 0, 0.016);
-  assert.equal(bhState.cushionActive, true);
-  assert.equal(bhState.horizonLocked, true);
-  assert.equal(bhState.infallDarkness, 1.0);
+  assert.equal(bhState.cushionActive, true); assert.equal(bhState.horizonLocked, true); assert.equal(bhState.infallDarkness, 1.0);
   assert.ok(Number.isFinite(bhState.posX) && Number.isFinite(bhState.posY) && Number.isFinite(bhState.posZ));
   assertClose(Math.hypot(bhState.posX, bhState.posY, bhState.posZ), bh.radius * BH_INFALL_FLOOR_RATIO, 1e-4);
-  assertClose(bhState.starLightDirX, 0, 1e-5);
-  assertClose(bhState.starLightDirY, 0, 1e-5);
-  assertClose(bhState.starLightDirZ, -1, 1e-5);
+  assertClose(bhState.starLightDirX, 0, 1e-5); assertClose(bhState.starLightDirY, 0, 1e-5); assertClose(bhState.starLightDirZ, -1, 1e-5);
 
-  const starSys = generateSystemFromCoords(14, -3, 8, 'single');
-  const star = starSys.stars[0];
-  const starState = createShipStateForSystem(starSys);
+  const starSys = generateSystemFromCoords(14, -3, 8, 'single'), star = starSys.stars[0], starState = createShipStateForSystem(starSys);
   starState.posX = 0; starState.posY = 0; starState.posZ = 0;
   stepFlightPhysics(starState, IDLE_INPUT, starSys, 0, 0.016);
   assert.equal(starState.cushionActive, true);
@@ -264,22 +245,47 @@ test('Paczynski-Wiita lockout traps 0.99c inside 1.0203 r_s and Escape Surge cle
   assert.ok(locked.bhRadiusRatio > 1.5, `post-surge ratio=${locked.bhRadiusRatio}`);
 });
 
-test('SR aberration beta=0.99 and GR cosSkyHalf progress monotonically across 20, 1.5, 1.0, 0.8 r_s', () => {
-  const out = createRelativisticWarpState();
+test('SR aberration beta=0.99, betaVis<=0.78, aberrateDirFwd, and GR cosSkyHalf', () => {
+  const out = createRelativisticWarpState(), dir = { x: 0, y: 0, z: -1 };
   computeRelativisticWarpState(0, 0, -CRUISE_MAX, CRUISE_MAX, CRUISE_MAX, 20000, 1000, 0, 0, -1, out);
-  assertClose(out.beta, 0.99, 1e-6);
-  assertClose(out.invGamma, Math.sqrt(1 - 0.99 * 0.99), 1e-6);
-  assertClose(out.fovBoostDeg, 16 * 0.99 * 0.99, 1e-6);
-  assertClose(out.cosSkyHalf, -1.0, 1e-6);
-
+  assertClose(out.beta, 0.99, 1e-6); assertClose(out.invGamma, Math.sqrt(1 - 0.99 * 0.99), 1e-6);
+  assertClose(out.fovBoostDeg, 16 * 0.99 * 0.99, 1e-6); assertClose(out.cosSkyHalf, -1.0, 1e-6);
+  assert.ok(out.betaVis > 0.7 && out.betaVis <= 0.78, `betaVis=${out.betaVis}`);
+  const dFwd = aberrateDirFwd(0, 0, -1, out, dir);
+  assert.ok(dFwd > 2.0 && dir.z < -0.999);
+  const dSide = aberrateDirFwd(1, 0, 0, out, dir);
+  assert.ok(dSide > 1.0 && dir.z < -0.7 && Math.abs(Math.hypot(dir.x, dir.y, dir.z) - 1) < 1e-6);
+  const dAft = aberrateDirFwd(0, 0, 1, out, dir);
+  assert.ok(dAft < 0.5 && dir.z > 0.999);
   const cosAt = (ratio: number): number => {
     computeRelativisticWarpState(0, 0, 0, 0, CRUISE_MAX, ratio * 1000, 1000, 0, 0, -1, out);
     return out.cosSkyHalf;
   };
   const c20 = cosAt(20), c15 = cosAt(1.5), c10 = cosAt(1.0), c08 = cosAt(0.8);
-  assertClose(c20, -1.0, 1e-6);
-  assertClose(c15, 0.0, 0.02);
-  assertClose(c10, 1.0, 1e-6);
-  assertClose(c08, 1.0, 1e-6);
+  assertClose(c20, -1.0, 1e-6); assertClose(c15, 0.0, 0.02); assertClose(c10, 1.0, 1e-6); assertClose(c08, 1.0, 1e-6);
   assert.ok(c20 < c15 && c15 < c10 && c10 <= c08);
+});
+
+test('InterstellarController transitions rim_exit -> cruise -> skip -> system_expand with staggered rebuilds', () => {
+  const sys = generateSystemFromCoords(14, -3, 8, 'single'), ctrl = new InterstellarController();
+  ctrl.reset(sys);
+  assert.equal(ctrl.getPhase(), 'in_system');
+  let s = ctrl.update(0.05, (RIM_EXIT_MIN_AU + 2) * AU_TO_U, 0.95, 0.99, 0, -1, sys);
+  assert.equal(s.phase, 'rim_exit'); assert.ok(s.rimBlend > 0 && s.rimBlend < 1);
+  s = ctrl.update(0.05, (RIM_EXIT_MAX_AU + 1) * AU_TO_U, 0.99, 0.99, 0, -1, sys);
+  assert.equal(s.phase, 'interstellar_cruise'); assert.equal(s.skipCount, 0);
+  const firstTarget = s.approaching.name;
+  for (let t = 0; t < SKIP_INTERVAL_S + 0.5; t += 0.1) {
+    s = ctrl.update(0.1, (RIM_EXIT_MAX_AU + 2) * AU_TO_U, 0.99, 0.99, 0, -1, sys);
+  }
+  assert.equal(s.skipCount, 1); assert.notEqual(s.approaching.name, firstTarget);
+  s = ctrl.update(0.05, (RIM_EXIT_MAX_AU + 2) * AU_TO_U, 0.80, 0.75, 0, -1, sys);
+  assert.equal(s.phase, 'system_expand'); assert.equal(s.swapSystemNow, true);
+  assert.equal(s.rebuildStarfieldNow, false); assert.equal(s.rebuildLandmarksNow, false);
+  const f1 = ctrl.update(0.05, 1000, 0.5, 0.5, 0, -1, sys);
+  assert.equal(f1.rebuildStarfieldNow, true); assert.equal(f1.rebuildLandmarksNow, false);
+  const f2 = ctrl.update(0.05, 1000, 0.5, 0.5, 0, -1, sys);
+  assert.equal(f2.rebuildStarfieldNow, false); assert.equal(f2.rebuildLandmarksNow, true);
+  for (let t = 0; t < EXPAND_DURATION_S + 0.5; t += 0.1) s = ctrl.update(0.1, 1000, 0.5, 0.5, 0, -1, sys);
+  assert.equal(s.phase, 'in_system'); assertClose(s.ePos, 1, 1e-6); assertClose(s.eScale, 1, 1e-6);
 });

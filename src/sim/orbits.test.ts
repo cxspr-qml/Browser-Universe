@@ -92,7 +92,7 @@ test('all planets stay on exact Keplerian ellipses with zero star collisions ove
   }
 });
 
-test('1 AU planet sweeps 42 deg in 220s, 22.9 deg in 120s, and 28.6 deg in 150s', () => {
+test('1 AU planet sweeps 42 deg in 4400s and 2.1 deg in 220s', () => {
   const omega = computeOrbitalOmega(AU_TO_U, 1.0);
   assert.ok(Math.abs(omega - OMEGA_1AU_RAD_S) < 1e-12);
   const el = {
@@ -110,9 +110,9 @@ test('1 AU planet sweeps 42 deg in 220s, 22.9 deg in 120s, and 28.6 deg in 150s'
     if (deg < 0) deg += 360;
     return deg;
   };
-  assert.ok(Math.abs(angleAt(220) - 42.0) < 0.1, `220s=${angleAt(220)}`);
-  assert.ok(Math.abs(angleAt(120) - 22.91) < 0.1, `120s=${angleAt(120)}`);
-  assert.ok(Math.abs(angleAt(150) - 28.64) < 0.1, `150s=${angleAt(150)}`);
+  assert.ok(Math.abs(angleAt(4400) - 42.0) < 0.1, `4400s=${angleAt(4400)}`);
+  assert.ok(Math.abs(angleAt(220) - 2.1) < 0.05, `220s=${angleAt(220)}`);
+  assert.ok(Math.abs(angleAt(120) - 1.145) < 0.05, `120s=${angleAt(120)}`);
 });
 
 test('binary stars orbit fixed barycenter on opposite phases with circumbinary clearance >= 3.5 * aBin', () => {

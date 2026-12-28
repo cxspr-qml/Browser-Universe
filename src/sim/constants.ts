@@ -13,8 +13,8 @@ export const BELT_THICKNESS_U = 8000;
 export const BELT_MAX_MOBILE = 900;
 export const BELT_MAX_DESKTOP = 1800;
 
-// Calibrated so a 1 AU planet sweeps a 42 deg portrait viewport in 220 s.
-export const OMEGA_1AU_RAD_S = (42 * Math.PI) / (180 * 220);
+// Calibrated so a 1 AU planet sweeps 42 deg in 4400 s (20x calmer than Pass 6).
+export const OMEGA_1AU_RAD_S = (42 * Math.PI) / (180 * 4400);
 
 export const BINARY_SEPARATION_U = 14000;
 export const BINARY_CLEARANCE_FACTOR = 3.5;
@@ -23,8 +23,8 @@ export const CRUISE_BASE = 300;
 export const CRUISE_SLOPE = 0.08;
 export const CRUISE_MAX = 600000;
 
-export const SOI_RADIUS_MULT = 8;
-export const SOI_ORBIT_MULT = 0.015;
+export const SOI_RADIUS_MULT = 18;
+export const SOI_ORBIT_MULT = 0.04;
 export const SOI_BLEND_INNER = 0.75;
 
 // Logarithmic C1 horizon compression keeping 20M u safely inside SPACE_FAR.
@@ -48,3 +48,11 @@ export const SURGE_DURATION_S = 1.6;
 export const SURGE_COOLDOWN_S = 4.0;
 export const SURGE_IMPULSE_U = 120000;
 export const MAX_REL_FOV_BOOST_DEG = 16.0;
+
+export const RIM_EXIT_MIN_AU = 38;
+export const RIM_EXIT_MAX_AU = 50;
+export const RIM_MIN_BETA = 0.88;
+export const RIM_MIN_THROTTLE = 0.90;
+export const SKIP_INTERVAL_S = 38;
+export const ARRIVAL_THROTTLE_MAX = 0.84;
+export const EXPAND_DURATION_S = 2.4;

@@ -8,6 +8,9 @@ export interface PlanetPipItem {
   dist: string;
   offscreen: boolean;
   active: boolean;
+  hideLabel?: boolean;
+  clustered?: boolean;
+  clusterCount?: number;
 }
 
 export interface PlanetPipsHandle {
@@ -23,6 +26,8 @@ interface PipSlotRefs {
   dot: HTMLSpanElement | null;
   arrow: HTMLSpanElement | null;
   tag: HTMLSpanElement | null;
+  pillActive: boolean;
+  flipped: boolean;
 }
 
 const MAX_PIPS = 10;
@@ -30,13 +35,18 @@ const PAD_X = 22;
 const PAD_TOP = 30;
 const PAD_BOTTOM_MOBILE = 178;
 const PAD_BOTTOM_WIDE = 148;
+const PILL_CLS = 'bg-slate-950/70 border border-sky-300/35 px-1.5 py-[1px] rounded-sm';
+const BASE_TAG_CLS = 'pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap font-mono text-[8px] font-semibold tracking-wide drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]';
+const PILL_TAG_CLS = `${BASE_TAG_CLS} ${PILL_CLS}`;
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
 export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(
   function PlanetPips({ defaultVisible = true }, ref) {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const slotsRef = useRef<PipSlotRefs[]>(
-      Array.from({ length: MAX_PIPS }, () => ({ root: null, dot: null, arrow: null, tag: null })),
+      Array.from({ length: MAX_PIPS }, () => ({
+        root: null, dot: null, arrow: null, tag: null, pillActive: false, flipped: false,
+      })),
     );
 
     useImperativeHandle(ref, () => ({
@@ -69,13 +79,13 @@ export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(
           const sx = clamp(item.x, PAD_X, maxX);
           const sy = clamp(item.y, PAD_TOP, maxY);
           root.style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0) translate(-50%,-50%)`;
-          root.style.opacity = item.active ? '0.84' : item.offscreen ? '0.36' : '0.52';
+          const op = item.active ? '0.88' : item.clustered ? '0.78' : item.offscreen ? '0.36' : '0.52';
+          if (root.style.opacity !== op) root.style.opacity = op;
 
           if (slot.dot) {
-            const sz = item.active ? '7px' : '5px';
-            slot.dot.style.width = sz;
-            slot.dot.style.height = sz;
-            slot.dot.style.backgroundColor = item.color;
+            const sz = item.active ? '7px' : item.clustered ? '6px' : '5px';
+            if (slot.dot.style.width !== sz) { slot.dot.style.width = sz; slot.dot.style.height = sz; }
+            if (slot.dot.style.backgroundColor !== item.color) slot.dot.style.backgroundColor = item.color;
             slot.dot.style.boxShadow = item.active
               ? `0 0 0 1px rgba(125,211,252,0.85),0 0 8px ${item.color}`
               : '0 0 0 1px rgba(15,23,42,0.7)';
@@ -84,23 +94,40 @@ export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(
           if (slot.arrow) {
             if (item.offscreen) {
               const ang = Math.atan2(item.y - cy, item.x - cx);
-              slot.arrow.style.display = 'block';
-              slot.arrow.style.borderLeftColor = item.color;
+              if (slot.arrow.style.display !== 'block') slot.arrow.style.display = 'block';
+              if (slot.arrow.style.borderLeftColor !== item.color) slot.arrow.style.borderLeftColor = item.color;
               slot.arrow.style.transform = `rotate(${ang.toFixed(3)}rad) translateX(7px)`;
-            } else {
+            } else if (slot.arrow.style.display !== 'none') {
               slot.arrow.style.display = 'none';
             }
           }
 
-          if (slot.tag) {
-            const text = item.active || !item.offscreen ? `${item.label} ${item.dist}` : item.label;
-            if (slot.tag.textContent !== text) slot.tag.textContent = text;
-            slot.tag.style.color = item.active ? '#e0f2fe' : 'rgba(203,213,225,0.72)';
-            slot.tag.style.display = item.active || vw >= 420 || !item.offscreen ? 'block' : 'none';
+          const tag = slot.tag;
+          if (tag) {
+            const isCluster = Boolean(item.clustered);
+            const showTag = !item.hideLabel && (item.active || isCluster || !item.offscreen);
+            if (!showTag) {
+              if (tag.style.display !== 'none') tag.style.display = 'none';
+              continue;
+            }
+            if (tag.style.display !== 'block') tag.style.display = 'block';
+            if (isCluster !== slot.pillActive) {
+              slot.pillActive = isCluster;
+              tag.className = isCluster ? PILL_TAG_CLS : BASE_TAG_CLS;
+            }
+            const text = isCluster
+              ? (item.clusterCount && item.clusterCount > 1 ? `${item.label} ×${item.clusterCount}` : item.label)
+              : (item.active || !item.offscreen ? `${item.label} ${item.dist}` : item.label);
+            if (tag.textContent !== text) tag.textContent = text;
+            const fg = item.active || isCluster ? '#e0f2fe' : 'rgba(203,213,225,0.72)';
+            if (tag.style.color !== fg) tag.style.color = fg;
             // Flip tag inward near the right edge so labels stay inside safe bounds.
-            const flip = sx > vw - 86;
-            slot.tag.style.left = flip ? 'auto' : '9px';
-            slot.tag.style.right = flip ? '9px' : 'auto';
+            const flip = sx > vw - 130;
+            if (flip !== slot.flipped) {
+              slot.flipped = flip;
+              tag.style.left = flip ? 'auto' : '9px';
+              tag.style.right = flip ? '9px' : 'auto';
+            }
           }
         }
       },
@@ -132,7 +159,7 @@ export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(
             />
             <span
               ref={(el) => { slotsRef.current[i].tag = el; }}
-              className="pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap font-mono text-[8px] font-semibold tracking-wide drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+              className={BASE_TAG_CLS}
               style={{ left: '9px' }}
             />
           </div>

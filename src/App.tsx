@@ -1,21 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
 import { MinimalControls } from './components/MinimalControls';
+import { PlanetPips, type PlanetPipsHandle } from './components/PlanetPips';
 import type { InputController } from './engine/InputController';
 import { UniverseEngine } from './engine/UniverseEngine';
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const flashRef = useRef<HTMLDivElement | null>(null);
+  const pipsRef = useRef<PlanetPipsHandle | null>(null);
+  const engineRef = useRef<UniverseEngine | null>(null);
   const [input, setInput] = useState<InputController | null>(null);
+  const [pipsEnabled, setPipsEnabled] = useState(true);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     const engine = new UniverseEngine(canvas, flashRef.current);
+    engineRef.current = engine;
+    engine.setPipsHandle(pipsRef.current);
     setInput(engine.input);
+    const unsubPips = engine.input.onPipsToggle((enabled) => setPipsEnabled(enabled));
 
     return () => {
+      unsubPips();
+      engine.setPipsHandle(null);
+      engineRef.current = null;
       setInput(null);
       engine.dispose();
     };
@@ -38,7 +48,13 @@ export default function App() {
             'radial-gradient(circle at 50% 50%, rgba(255,255,255,0.98) 0%, rgba(110,235,255,0.82) 34%, rgba(18,30,72,0.0) 78%)',
         }}
       />
-      <MinimalControls input={input} />
+      <PlanetPips ref={pipsRef} defaultVisible={pipsEnabled} />
+      <MinimalControls
+        input={input}
+        pipsEnabled={pipsEnabled}
+        onTogglePips={() => engineRef.current?.input.togglePips()}
+        onAudioUnlock={() => engineRef.current?.unlockAudio()}
+      />
     </main>
   );
 }

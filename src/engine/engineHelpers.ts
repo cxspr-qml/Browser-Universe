@@ -1,12 +1,184 @@
 import * as THREE from 'three';
+import type { PlanetPipItem } from '../components/PlanetPips';
 import { createStarDustMaterial } from '../render/dustShader';
 import { computeGlareState, type GlareState } from '../render/glareState';
-import type { StarSystem, SystemArchetype, Vec3d } from '../types/space';
+import { computeRelativisticWarpState, type RelativisticWarpState } from '../render/relativisticWarp';
+import { AU_TO_U, CRUISE_MAX } from '../sim/constants';
+import type { ShipState, StarSystem, SystemArchetype, Vec3d } from '../types/space';
 
 export interface StarDustField {
   points: THREE.Points;
   geo: THREE.BufferGeometry;
   mat: THREE.ShaderMaterial;
+}
+
+export interface SurgeDomCache {
+  el: HTMLElement | null;
+  lastArmed: string;
+  lastLock: string;
+}
+
+export interface PlanetPipProjector {
+  pool: PlanetPipItem[];
+  out: PlanetPipItem[];
+  lastSeed: number | null;
+  lastDist: Float64Array;
+}
+
+const MAX_PIPS = 10;
+const PIP_PAD_X = 22;
+const PIP_PAD_TOP = 30;
+const PIP_PAD_BOTTOM_MOBILE = 178;
+const PIP_PAD_BOTTOM_WIDE = 148;
+const _pipWp: Vec3d = { x: 0, y: 0, z: 0 };
+const _pipDir = new THREE.Vector3();
+const _invCamQuat = new THREE.Quaternion();
+
+function formatPipDist(d: number): string {
+  if (d >= AU_TO_U * 0.1) {
+    const au = d / AU_TO_U;
+    return `${au.toFixed(au >= 10 ? 1 : 2)} AU`;
+  }
+  return `${Math.round(Math.max(0, d)).toLocaleString('en-US')} U`;
+}
+
+function rgbCss(rgb: readonly [number, number, number]): string {
+  const c = (v: number): number => Math.round(Math.max(0, Math.min(1, v)) * 255);
+  return `rgb(${c(rgb[0])},${c(rgb[1])},${c(rgb[2])})`;
+}
+
+export function createPlanetPipProjector(): PlanetPipProjector {
+  const pool: PlanetPipItem[] = Array.from({ length: MAX_PIPS }, () => ({
+    x: 0, y: 0, color: '#94a3b8', label: '', dist: '', offscreen: false, active: false,
+  }));
+  return { pool, out: [], lastSeed: null, lastDist: new Float64Array(MAX_PIPS).fill(-1) };
+}
+
+export function projectPlanetPips(
+  proj: PlanetPipProjector, system: StarSystem, simTime: number,
+  camX: number, camY: number, camZ: number, camera: THREE.PerspectiveCamera,
+  viewW: number, viewH: number, nearestName: string
+): PlanetPipItem[] {
+  const count = Math.min(MAX_PIPS, system.planets.length);
+  if (proj.lastSeed !== system.seed) {
+    proj.lastSeed = system.seed;
+    for (let i = 0; i < count; i++) {
+      const p = system.planets[i];
+      proj.pool[i].color = rgbCss(p.primaryColor);
+      proj.pool[i].label = p.name;
+      proj.lastDist[i] = -1;
+    }
+  }
+  const halfH = Math.tan((camera.fov * Math.PI) / 360);
+  const halfW = halfH * Math.max(0.1, camera.aspect);
+  const cx = viewW * 0.5, cy = viewH * 0.45;
+  const maxRx = Math.max(8, Math.min(cx - PIP_PAD_X, viewW - PIP_PAD_X - cx));
+  const topR = Math.max(8, cy - PIP_PAD_TOP);
+  const botR = Math.max(8, viewH - (viewW < 640 ? PIP_PAD_BOTTOM_MOBILE : PIP_PAD_BOTTOM_WIDE) - cy);
+  _invCamQuat.copy(camera.quaternion).invert();
+
+  proj.out.length = 0;
+  for (let i = 0; i < count; i++) {
+    const p = system.planets[i], item = proj.pool[i];
+    p.getPosition(simTime, _pipWp);
+    const dx = _pipWp.x - camX, dy = _pipWp.y - camY, dz = _pipWp.z - camZ;
+    const dist = Math.hypot(dx, dy, dz);
+    const invD = dist > 1e-4 ? 1 / dist : 1;
+    _pipDir.set(dx * invD, dy * invD, dz * invD).applyQuaternion(_invCamQuat);
+
+    let x = cx, y = cy, offscreen = false;
+    if (_pipDir.z < -1e-4) {
+      const ndcX = _pipDir.x / (-_pipDir.z * halfW);
+      const ndcY = _pipDir.y / (-_pipDir.z * halfH);
+      x = (ndcX * 0.5 + 0.5) * viewW;
+      y = (-ndcY * 0.5 + 0.5) * viewH;
+      if (x < PIP_PAD_X || x > viewW - PIP_PAD_X || y < PIP_PAD_TOP || y > cy + botR) offscreen = true;
+    } else {
+      offscreen = true;
+      const sx = _pipDir.x, sy = -_pipDir.y;
+      const len = Math.hypot(sx, sy);
+      const ux = len > 1e-4 ? sx / len : 0, uy = len > 1e-4 ? sy / len : 1;
+      const rEdge = Math.max(maxRx, topR, botR) * 2;
+      x = cx + ux * rEdge; y = cy + uy * rEdge;
+    }
+    if (offscreen) {
+      const rx = x - cx, ry = y - cy;
+      const tx = Math.abs(rx) > 1e-4 ? maxRx / Math.abs(rx) : 1e6;
+      const ty = ry < -1e-4 ? topR / -ry : ry > 1e-4 ? botR / ry : 1e6;
+      const t = Math.min(1, tx, ty);
+      x = cx + rx * t; y = cy + ry * t;
+    }
+
+    item.x = x; item.y = y; item.offscreen = offscreen;
+    item.active = p.name === nearestName;
+    if (proj.lastDist[i] < 0 || Math.abs(dist - proj.lastDist[i]) > Math.max(10, dist * 0.005)) {
+      proj.lastDist[i] = dist; item.dist = formatPipDist(dist);
+    }
+    proj.out.push(item);
+  }
+  return proj.out;
+}
+
+export function updateRelativisticWarp(
+  system: StarSystem, simTime: number, s: ShipState,
+  scratchWp: Vec3d, out: RelativisticWarpState
+): RelativisticWarpState {
+  let bhDist = 0, bhRs = 0, bhDirX = 0, bhDirY = 0, bhDirZ = -1;
+  if (system.blackHole) {
+    system.blackHole.getPosition(simTime, scratchWp);
+    const dx = scratchWp.x - s.posX, dy = scratchWp.y - s.posY, dz = scratchWp.z - s.posZ;
+    bhDist = Math.hypot(dx, dy, dz); bhRs = system.blackHole.radius;
+    if (bhDist > 1e-4) { bhDirX = dx / bhDist; bhDirY = dy / bhDist; bhDirZ = dz / bhDist; }
+  }
+  return computeRelativisticWarpState(
+    s.velX, s.velY, s.velZ, s.speed, CRUISE_MAX,
+    bhDist, bhRs, bhDirX, bhDirY, bhDirZ, out
+  );
+}
+
+export function syncSurgeAttributes(state: ShipState, cache: SurgeDomCache): void {
+  if (!cache.el || !cache.el.isConnected) {
+    cache.el = document.querySelector<HTMLElement>('[data-surge-control="true"]');
+    cache.lastArmed = ''; cache.lastLock = '';
+  }
+  const el = cache.el;
+  if (!el) return;
+  const armed = state.surgeArmed ? 'true' : 'false';
+  const lock = state.horizonLocked ? 'true' : 'false';
+  if (armed !== cache.lastArmed) { el.setAttribute('data-surge-armed', armed); cache.lastArmed = armed; }
+  if (lock !== cache.lastLock) { el.setAttribute('data-horizon-lock', lock); cache.lastLock = lock; }
+}
+
+export function writeTelemetryDataset(
+  system: StarSystem, s: ShipState, warpPhase: string, glare: GlareState, landmarks: string[], starHR: number
+): void {
+  const d = document.body.dataset;
+  d.state = 'playing'; d.system = `${system.gx},${system.gy},${system.gz}`;
+  d.systemName = system.name; d.archetype = system.archetype;
+  d.engine = s.engineOn ? 'on' : 'off'; d.warp = warpPhase;
+  d.speed = String(Math.round(s.speed)); d.nearest = s.nearestName; d.gravG = s.gravG.toFixed(2);
+  d.soi = s.activeFrame.bodyId ?? ''; d.glare = glare.eGlare.toFixed(2);
+  d.magLimit = glare.magLimit.toFixed(2); d.landmarks = landmarks.join(',');
+  d.throttle = s.throttle.toFixed(2); d.beta = s.beta.toFixed(3);
+  d.bhRatio = s.bhRadiusRatio.toFixed(3); d.horizonLocked = s.horizonLocked ? 'true' : 'false';
+  d.surgeArmed = s.surgeArmed ? 'true' : 'false'; d.surgeActive = s.surgeTimer > 0 ? 'true' : 'false';
+  d.starHR = starHR.toFixed(3);
+}
+
+export function scheduleAfterDraw(
+  renderer: THREE.WebGLRenderer, isDisposed: () => boolean, setTimer: (id: number) => void, cb: () => void
+): void {
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  if (!gl || typeof gl.fenceSync !== 'function') { setTimer(window.setTimeout(cb, 80)); return; }
+  const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl.flush();
+  const poll = (): void => {
+    if (isDisposed()) { if (sync) gl.deleteSync(sync); return; }
+    const status = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+    if (status === gl.UNSIGNALED) setTimer(window.setTimeout(poll, 5));
+    else { if (sync) gl.deleteSync(sync); setTimer(window.setTimeout(cb, 80)); }
+  };
+  setTimer(window.setTimeout(poll, 5));
 }
 
 export function detectSoftwareGl(): boolean {
@@ -24,25 +196,16 @@ export function detectSoftwareGl(): boolean {
 }
 
 export function buildStarDustField(): StarDustField {
-  const count = 340;
-  const box = 480;
-  const pos = new Float32Array(count * 3);
-  const size = new Float32Array(count);
-  const col = new Float32Array(count * 3);
+  const count = 340, box = 480;
+  const pos = new Float32Array(count * 3), size = new Float32Array(count), col = new Float32Array(count * 3);
   let s = 1337;
   const rand = (): number => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-
   for (let i = 0; i < count; i++) {
-    pos[i * 3] = (rand() - 0.5) * box;
-    pos[i * 3 + 1] = (rand() - 0.5) * box;
-    pos[i * 3 + 2] = (rand() - 0.5) * box;
+    pos[i * 3] = (rand() - 0.5) * box; pos[i * 3 + 1] = (rand() - 0.5) * box; pos[i * 3 + 2] = (rand() - 0.5) * box;
     size[i] = 1.1 + rand() * 2.3;
     const warm = rand() > 0.62;
-    col[i * 3] = warm ? 1.0 : 0.72;
-    col[i * 3 + 1] = warm ? 0.88 : 0.88;
-    col[i * 3 + 2] = warm ? 0.68 : 1.0;
+    col[i * 3] = warm ? 1.0 : 0.72; col[i * 3 + 1] = 0.88; col[i * 3 + 2] = warm ? 0.68 : 1.0;
   }
-
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
@@ -64,60 +227,31 @@ export function readInitialArchetypeOverride(): SystemArchetype | undefined {
 }
 
 export function updateDominantGlare(
-  system: StarSystem,
-  simTime: number,
-  shipX: number,
-  shipY: number,
-  shipZ: number,
-  camFwd: THREE.Vector3,
-  scratchWp: Vec3d,
-  outStarDir: THREE.Vector3,
-  outGlare: GlareState
+  system: StarSystem, simTime: number, shipX: number, shipY: number, shipZ: number,
+  camFwd: THREE.Vector3, scratchWp: Vec3d, outStarDir: THREE.Vector3, outGlare: GlareState
 ): GlareState {
   if (system.stars.length === 0) {
     if (system.blackHole) {
       system.blackHole.getPosition(simTime, scratchWp);
-      const dx = scratchWp.x - shipX;
-      const dy = scratchWp.y - shipY;
-      const dz = scratchWp.z - shipZ;
+      const dx = scratchWp.x - shipX, dy = scratchWp.y - shipY, dz = scratchWp.z - shipZ;
       const dist = Math.hypot(dx, dy, dz);
-      if (dist > 1e-4) outStarDir.set(dx / dist, dy / dist, dz / dist);
-      else outStarDir.set(0, 0, -1);
+      if (dist > 1e-4) outStarDir.set(dx / dist, dy / dist, dz / dist); else outStarDir.set(0, 0, -1);
     } else {
       outStarDir.set(0, 0, -1);
     }
     return computeGlareState(1, 1, 0, 'BH', 0, outGlare);
   }
-
-  let bestIdx = 0;
-  let bestScore = -1;
-  let bestDist = 1;
-  let bestDx = 0;
-  let bestDy = 0;
-  let bestDz = -1;
-
+  let bestIdx = 0, bestScore = -1, bestDist = 1, bestDx = 0, bestDy = 0, bestDz = -1;
   for (let i = 0; i < system.stars.length; i++) {
     const st = system.stars[i];
     st.getPosition(simTime, scratchWp);
-    const dx = scratchWp.x - shipX;
-    const dy = scratchWp.y - shipY;
-    const dz = scratchWp.z - shipZ;
+    const dx = scratchWp.x - shipX, dy = scratchWp.y - shipY, dz = scratchWp.z - shipZ;
     const dist = Math.hypot(dx, dy, dz);
     const score = st.luminosity / Math.max(1, dist * dist);
-    if (score > bestScore) {
-      bestScore = score;
-      bestIdx = i;
-      bestDist = dist;
-      bestDx = dx;
-      bestDy = dy;
-      bestDz = dz;
-    }
+    if (score > bestScore) { bestScore = score; bestIdx = i; bestDist = dist; bestDx = dx; bestDy = dy; bestDz = dz; }
   }
-
   if (bestDist > 1e-4) outStarDir.set(bestDx / bestDist, bestDy / bestDist, bestDz / bestDist);
   else outStarDir.set(0, 0, -1);
-
   const dom = system.stars[bestIdx];
-  const viewDotStar = camFwd.dot(outStarDir);
-  return computeGlareState(bestDist, dom.radius, dom.luminosity, dom.cls, viewDotStar, outGlare);
+  return computeGlareState(bestDist, dom.radius, dom.luminosity, dom.cls, camFwd.dot(outStarDir), outGlare);
 }

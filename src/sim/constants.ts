@@ -65,7 +65,17 @@ export function getBiomeCushionRatio(biome: PlanetBiome): number {
   return CUSHION_BY_BIOME[biome] ?? 1.16;
 }
 
-export const THROTTLE_DETENTS = [0, 0.25, 0.5, 0.75, 0.9, 0.99] as const;
+export const LEVER_U_MID = 0.65;
+export const LEVER_T_MID = 0.50;
+export const LEVER_T_MAX = 0.99;
+export const THROTTLE_DETENTS = [0, 0.1, 0.25, 0.35, 0.5, 0.75, 0.99] as const;
+
+export const LANDING_CAPTURE_RATIO = 0.38;
+export const LANDING_APPROACH_THROTTLE = 0.25;
+export const LANDING_PARK_THROTTLE = 0.02;
+export const LANDING_PARK_FRICTION = 8.0;
+export const SURFACE_CLEARANCE_U = 2.6;
+export const GAS_DIVE_FLOOR_RATIO = 0.045;
 // Exact GR escape cutoff where radial escape velocity equals 0.99c.
 export const BH_LOCK_RATIO = 1 / (0.99 * 0.99);
 export const SURGE_DURATION_S = 1.6;

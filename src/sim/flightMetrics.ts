@@ -3,7 +3,7 @@ import {
   ACCEL_RATE, CRUISE_BASE, CRUISE_MAX, CRUISE_SLOPE, DECEL_RATE_LOW, DECEL_REL_INERTIA,
   STAR_FLOOR_GIANT_U, STAR_FLOOR_U,
 } from './constants';
-import { smoothstep, writeHorizonQuaternion } from './math';
+import { writeHorizonQuaternion } from './math';
 
 export { STAR_FLOOR_GIANT_U, STAR_FLOOR_U };
 
@@ -32,10 +32,10 @@ export function computeTargetCruiseSpeed(
 ): number {
   if (!engineOn) return 0;
   const baseCruise = computeAdaptiveCruiseSpeed(alt);
+  const w = Math.max(0, Math.min(1, rawThrottle / 0.99));
   // Keep altitude-gated cruise while on a surface floor so lift-off remains gentle.
-  const highBlend = cushionActive ? 0 : smoothstep(0.5, 0.88, rawThrottle);
-  const effCruise = baseCruise + (CRUISE_MAX - baseCruise) * highBlend;
-  return effCruise * (rawThrottle / 0.99);
+  if (cushionActive) return baseCruise * w;
+  return baseCruise * w + (CRUISE_MAX - baseCruise) * (w * w * w);
 }
 
 export function computeDragRate(
@@ -65,20 +65,6 @@ export function clampFloor(
   return true;
 }
 
-export function applyPlanetCushion(
-  state: ShipState, cx: number, cy: number, cz: number, minDist: number
-): boolean {
-  const rx = state.posX - cx; const ry = state.posY - cy; const rz = state.posZ - cz;
-  const dist = Math.hypot(rx, ry, rz);
-  if (dist >= minDist) return false;
-  const ok = dist > 1e-4;
-  const nx = ok ? rx / dist : 0; const ny = ok ? ry / dist : 1; const nz = ok ? rz / dist : 0;
-  state.posX = cx + nx * minDist; state.posY = cy + ny * minDist; state.posZ = cz + nz * minDist;
-  const vn = state.velX * nx + state.velY * ny + state.velZ * nz;
-  if (vn < 0) { state.velX -= nx * vn * 1.18; state.velY -= ny * vn * 1.18; state.velZ -= nz * vn * 1.18; }
-  return true;
-}
-
 export function createShipStateForSystem(system: StarSystem): ShipState {
   const s: ShipState = {
     posX: system.spawnPos.x, posY: system.spawnPos.y, posZ: system.spawnPos.z,
@@ -97,6 +83,15 @@ export function createShipStateForSystem(system: StarSystem): ShipState {
     starLightDirX: -0.4, starLightDirY: 0.2, starLightDirZ: -0.85,
     starLightR: 0.85, starLightG: 0.92, starLightB: 1.0,
     starClass: system.stars[0]?.cls ?? 'BH',
+    approachLatched: false,
+    dropThrottleTo: -1,
+    landedBodyId: null,
+    isLanded: false,
+    altToSurface: 0,
+    surfacePhase: 'orbit',
+    inAtmosphere: false,
+    inStormDeck: false,
+    biomeName: '',
   };
   writeHorizonQuaternion(s.yaw, s.pitch, 0, s.quat);
   return s;

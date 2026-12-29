@@ -5,8 +5,9 @@ import type { ControlInput, Vec3d } from '../types/space';
 import {
   AU_TO_U, BH_LOCK_RATIO, CRUISE_BASE, CRUISE_MAX, CRUISE_SLOPE, EXPAND_DURATION_S,
   RIM_EXIT_MAX_AU, RIM_EXIT_MIN_AU, SKIP_INTERVAL_S, SOI_BLEND_INNER, SOI_ORBIT_MULT, SOI_RADIUS_MULT,
-  SOLAR_AU_SLOTS, STAR_FLOOR_GIANT_U, STAR_FLOOR_U, SURGE_DURATION_S, getBiomeCushionRatio,
+  SOLAR_AU_SLOTS, STAR_FLOOR_GIANT_U, STAR_FLOOR_U, SURFACE_CLEARANCE_U, SURGE_DURATION_S,
 } from './constants';
+import { evalBiomeHeight } from './biomeHeight';
 import {
   BH_INFALL_FLOOR_RATIO, MAX_GRAV_G,
   computeAdaptiveCruiseSpeed, createShipStateForSystem, stepFlightPhysics,
@@ -86,15 +87,19 @@ test('asymmetric accel reaches 0.90c under 2.5s and relativistic braking takes 3
   assert.ok(tBrake >= 3.5 && tBrake <= 5.5, `0.99c->0.26c braking took ${tBrake.toFixed(2)}s`);
   assert.ok(tBrake > tTo90, `braking ${tBrake.toFixed(2)}s should feel weightier than accel ${tTo90.toFixed(2)}s`);
 
-  // Verify biome-specific cushion ratios enforce expected clearance.
-  const pl = sys.planets[0];
+  // Verify solid planet contact enforces biomeHeight + SURFACE_CLEARANCE_U without bounce.
+  const pl = sys.planets.find((p) => p.biome !== 'gas' && p.biome !== 'icegiant' && p.kind !== 'gas') ?? sys.planets[0];
   const cp: Vec3d = { x: 0, y: 0, z: 0 };
   pl.getPosition(0, cp);
+  const surfR = pl.radius + evalBiomeHeight(pl, 1, 0, 0) + SURFACE_CLEARANCE_U;
   const cShip = createShipStateForSystem(sys);
-  cShip.posX = cp.x + pl.radius * 1.01; cShip.posY = cp.y; cShip.posZ = cp.z;
+  cShip.posX = cp.x + pl.radius * 0.99; cShip.posY = cp.y; cShip.posZ = cp.z;
+  cShip.velX = -200;
   stepFlightPhysics(cShip, IDLE_INPUT, sys, 0, 0.05);
   assert.equal(cShip.cushionActive, true);
-  assertClose(Math.hypot(cShip.posX - cp.x, cShip.posY - cp.y, cShip.posZ - cp.z), pl.radius * getBiomeCushionRatio(pl.biome), 1e-3);
+  assert.equal(cShip.isLanded, true);
+  assert.ok(cShip.velX <= 1e-6);
+  assertClose(Math.hypot(cShip.posX - cp.x, cShip.posY - cp.y, cShip.posZ - cp.z), surfR, 1e-3);
 });
 
 test('co-moving SOI applies exact analytic frame displacement across inner, mid, and outer zones', () => {

@@ -3,6 +3,7 @@ export type SystemArchetype = 'single' | 'binary' | 'blackhole';
 export type PlanetKind = 'rocky' | 'gas' | 'lava' | 'ice';
 export type PlanetBiome = 'scorched' | 'barren' | 'desert' | 'earthlike' | 'ice' | 'gas' | 'icegiant';
 export type WarpPhase = 'idle' | 'spool' | 'tunnel' | 'arrive';
+export type SurfacePhase = 'orbit' | 'entry' | 'upperAtmo' | 'stormDeck' | 'deepCore' | 'surface';
 
 export interface Vec3d {
   x: number;
@@ -215,6 +216,15 @@ export interface ShipState {
   starLightG: number;
   starLightB: number;
   starClass: StarClass | 'BH';
+  approachLatched: boolean;
+  dropThrottleTo: number;
+  landedBodyId: string | null;
+  isLanded: boolean;
+  altToSurface: number;
+  surfacePhase: SurfacePhase;
+  inAtmosphere: boolean;
+  inStormDeck: boolean;
+  biomeName: string;
 }
 
 export interface WarpSnapshot {

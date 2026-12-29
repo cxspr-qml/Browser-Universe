@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import type { PlanetPipItem } from '../components/PlanetPips';
-import { createStarDustMaterial } from '../render/dustShader';
 import { computeGlareState, type GlareState } from '../render/glareState';
 import { aberrateDirFwd, computeRelativisticWarpState, type RelativisticWarpState } from '../render/relativisticWarp';
+import type { InterstellarRenderState } from '../render/systemRenderer';
 import { AU_TO_U, CRUISE_MAX } from '../sim/constants';
 import type { InterstellarSnapshot } from '../sim/interstellarController';
 import type { ShipState, StarSystem, SystemArchetype, Vec3d } from '../types/space';
 
-export interface StarDustField { points: THREE.Points; geo: THREE.BufferGeometry; mat: THREE.ShaderMaterial; }
+export interface TelemetryFx { streaksVisible: boolean; rimVisible: boolean; shatterCount: number; }
 export interface SurgeDomCache { el: HTMLElement | null; lastArmed: string; lastLock: string; }
 export interface PlanetPipProjector {
   pool: PlanetPipItem[]; clusterPool: PlanetPipItem[]; out: PlanetPipItem[];
@@ -192,9 +192,23 @@ export function syncSurgeAttributes(state: ShipState, cache: SurgeDomCache): voi
   if (lock !== cache.lastLock) { el.setAttribute('data-horizon-lock', lock); cache.lastLock = lock; }
 }
 
+export function applyCruisePinpoints(
+  ir: InterstellarRenderState, snap: InterstellarSnapshot, vx: number, vy: number, vz: number
+): boolean {
+  const isCruise = snap.phase === 'interstellar_cruise';
+  ir.hideSystem = isCruise; ir.expandPos = snap.ePos; ir.expandScale = snap.eScale;
+  if (isCruise && ir.cruiseOrigin && ir.cruiseTarget) {
+    const rc = snap.receding.coreColor, ac = snap.approaching.coreColor;
+    const o = ir.cruiseOrigin, t = ir.cruiseTarget;
+    o.rx = -vx * 24000; o.ry = -vy * 24000; o.rz = -vz * 24000; o.r = rc[0]; o.g = rc[1]; o.b = rc[2];
+    t.rx = vx * 24000; t.ry = vy * 24000; t.rz = vz * 24000; t.r = ac[0]; t.g = ac[1]; t.b = ac[2];
+  }
+  return isCruise;
+}
+
 export function writeTelemetryDataset(
   system: StarSystem, s: ShipState, warpPhase: string, glare: GlareState,
-  landmarks: string[], starHR: number, interstellar?: InterstellarSnapshot
+  landmarks: string[], starHR: number, interstellar?: InterstellarSnapshot, fx?: TelemetryFx
 ): void {
   const d = document.body.dataset;
   d.state = 'playing'; d.system = `${system.gx},${system.gy},${system.gz}`;
@@ -210,6 +224,11 @@ export function writeTelemetryDataset(
   if (interstellar) {
     d.cruisePhase = interstellar.phase; d.approaching = interstellar.approaching.name;
     d.skipCount = String(interstellar.skipCount); d.expandU = interstellar.expandU.toFixed(2);
+  }
+  if (fx) {
+    d.streaksVisible = fx.streaksVisible ? 'true' : 'false';
+    d.rimVisible = fx.rimVisible ? 'true' : 'false';
+    d.shatterCount = String(fx.shatterCount);
   }
 }
 
@@ -238,23 +257,6 @@ export function detectSoftwareGl(): boolean {
     gl.getExtension('WEBGL_lose_context')?.loseContext();
     return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(info);
   } catch { return false; }
-}
-
-export function buildStarDustField(): StarDustField {
-  const count = 340, box = 480, pos = new Float32Array(count * 3), size = new Float32Array(count), col = new Float32Array(count * 3);
-  let s = 1337; const rand = (): number => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  for (let i = 0; i < count; i++) {
-    pos[i * 3] = (rand() - 0.5) * box; pos[i * 3 + 1] = (rand() - 0.5) * box; pos[i * 3 + 2] = (rand() - 0.5) * box;
-    size[i] = 1.1 + rand() * 2.3; const warm = rand() > 0.62;
-    col[i * 3] = warm ? 1.0 : 0.72; col[i * 3 + 1] = 0.88; col[i * 3 + 2] = warm ? 0.68 : 1.0;
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
-  geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
-  const mat = createStarDustMaterial(box), points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
-  return { points, geo, mat };
 }
 
 export function readInitialArchetypeOverride(): SystemArchetype | undefined {

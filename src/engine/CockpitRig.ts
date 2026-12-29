@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { buildObservationBridgeGeometry } from '../cockpit/cockpitGeometry';
 import { buildCanopyGlassGeometry, buildRearStickersGeometry } from '../cockpit/cockpitGlass';
 import { createRearStickersTexture } from '../cockpit/rearStickers';
+import { MicroImpacts } from '../render/microImpacts';
 import { COCKPIT_FAR, COCKPIT_NEAR } from '../sim/constants';
+import { stepSpring } from '../sim/math';
 import type { ShipState, StarSystem, WarpSnapshot } from '../types/space';
 import { CockpitScreen } from './CockpitScreen';
 import {
@@ -11,6 +13,11 @@ import {
   createCockpitScreenMaterial,
   createFallbackCubeTexture,
 } from './shaders/cockpitShaders';
+
+interface SpringState {
+  value: number;
+  velocity: number;
+}
 
 export class CockpitRig {
   readonly scene: THREE.Scene;
@@ -27,7 +34,15 @@ export class CockpitRig {
   private readonly stickersTexture: THREE.CanvasTexture;
   private readonly screenGeometry: THREE.BufferGeometry;
   private readonly screenMaterial: THREE.ShaderMaterial;
+  private readonly microImpacts: MicroImpacts;
   private readonly fallbackEnvMap: THREE.CubeTexture | null;
+
+  private readonly baseRootPos = new THREE.Vector3();
+  private readonly impX: SpringState = { value: 0, velocity: 0 };
+  private readonly impY: SpringState = { value: 0, velocity: 0 };
+  private readonly impRoll: SpringState = { value: 0, velocity: 0 };
+  private readonly impScratch: SpringState = { value: 0, velocity: 0 };
+  private impSign = 1;
 
   private readonly tmpSun = new THREE.Vector3();
   private readonly tmpShipQuatInv = new THREE.Quaternion();
@@ -86,6 +101,10 @@ export class CockpitRig {
     screenMesh.renderOrder = 0;
     this.root.add(screenMesh);
 
+    // Clip-space additive hypervelocity dust impact sparks (auto-visible above 0.60c).
+    this.microImpacts = new MicroImpacts();
+    this.scene.add(this.microImpacts.mesh);
+
     this.setAspect(aspect);
   }
 
@@ -101,18 +120,38 @@ export class CockpitRig {
     (this.glassMaterial.uniforms.uEnvRot.value as THREE.Matrix3).setFromMatrix4(this.tmpEnvMat4);
   }
 
+  addImpactImpulse(strength = 1.0): void {
+    const s = Math.max(0, Math.min(2.0, Number.isFinite(strength) ? strength : 1.0));
+    this.impSign = -this.impSign;
+    this.impX.velocity = Math.max(-0.55, Math.min(0.55, this.impX.velocity + this.impSign * 0.22 * s));
+    this.impY.velocity = Math.max(-0.55, Math.min(0.55, this.impY.velocity - 0.30 * s));
+    this.impRoll.velocity = Math.max(-0.80, Math.min(0.80, this.impRoll.velocity + this.impSign * 0.38 * s));
+  }
+
+  private stepImpactSpring(spring: SpringState, stiffness: number, damping: number, dt: number, maxAmp: number): void {
+    if (Math.abs(spring.value) < 1e-5 && Math.abs(spring.velocity) < 1e-5) {
+      spring.value = 0;
+      spring.velocity = 0;
+      return;
+    }
+    stepSpring(spring.value, spring.velocity, 0, stiffness, damping, dt, this.impScratch);
+    spring.value = Math.max(-maxAmp, Math.min(maxAmp, this.impScratch.value));
+    spring.velocity = this.impScratch.velocity;
+  }
+
   setAspect(aspect: number): void {
     this.camera.aspect = aspect;
     if (aspect < 0.75) {
       this.camera.fov = 74;
-      this.root.position.set(0, 0.04, -0.18);
+      this.baseRootPos.set(0, 0.04, -0.18);
     } else if (aspect < 1.0) {
       this.camera.fov = 66;
-      this.root.position.set(0, 0.01, -0.08);
+      this.baseRootPos.set(0, 0.01, -0.08);
     } else {
       this.camera.fov = 56;
-      this.root.position.set(0, -0.02, -0.02);
+      this.baseRootPos.set(0, -0.02, -0.02);
     }
+    this.root.position.copy(this.baseRootPos);
     this.camera.updateProjectionMatrix();
   }
 
@@ -122,10 +161,16 @@ export class CockpitRig {
     warp: WarpSnapshot,
     lookQuat: THREE.Quaternion,
     dt: number,
-    forceScreen = false
+    forceScreen = false,
+    onMicroImpact?: () => void
   ): void {
     this.screenTime += dt;
     this.screen.update(state, system, warp, dt, forceScreen);
+
+    const safeDt = Math.min(Math.max(dt, 0), 0.05);
+    this.stepImpactSpring(this.impX, 140, 14, safeDt, 0.03);
+    this.stepImpactSpring(this.impY, 150, 14, safeDt, 0.035);
+    this.stepImpactSpring(this.impRoll, 120, 12, safeDt, 0.055);
 
     this.tmpShipQuatInv.set(state.quat.x, state.quat.y, state.quat.z, state.quat.w).invert();
     this.tmpSun.set(state.starLightDirX, state.starLightDirY, state.starLightDirZ).normalize();
@@ -143,14 +188,26 @@ export class CockpitRig {
     this.screenMaterial.uniforms.uTime.value = this.screenTime;
     this.screenMaterial.uniforms.uWarpPulse.value = warp.warpPulse;
 
+    this.microImpacts.update(safeDt, warp.phase === 'idle' ? state.beta : 0, this.camera.aspect, onMicroImpact);
+
     this.camera.quaternion.copy(lookQuat);
-    this.root.rotation.set(-state.leadPitch * 0.45, -state.leadYaw * 0.45, state.bankAngle * 0.18);
+    this.root.position.set(
+      this.baseRootPos.x + this.impX.value,
+      this.baseRootPos.y + this.impY.value,
+      this.baseRootPos.z
+    );
+    this.root.rotation.set(
+      -state.leadPitch * 0.45 + this.impY.value * 0.65,
+      -state.leadYaw * 0.45,
+      state.bankAngle * 0.18 + this.impRoll.value
+    );
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.screen.dispose();
+    this.microImpacts.dispose();
     this.hullGeometry.dispose();
     this.hullMaterial.dispose();
     this.glassGeometry.dispose();

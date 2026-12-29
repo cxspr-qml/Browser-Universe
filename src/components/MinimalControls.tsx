@@ -27,7 +27,10 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
   const [engineOn, setEngineOn] = useState(false);
   const [throttleIdx, setThrottleIdx] = useState(0);
   const [localPips, setLocalPips] = useState(true);
+  const [engineSurgeArmed, setEngineSurgeArmed] = useState(false);
+  const [horizonLocked, setHorizonLocked] = useState(false);
   const inputRef = useRef<InputController | null>(input);
+  const surgeBtnRef = useRef<HTMLButtonElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const leverPid = useRef<number | null>(null);
   const stickBaseRef = useRef<HTMLDivElement | null>(null);
@@ -44,10 +47,26 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
     return () => { unsubEngine(); unsubThrottle(); unsubPips(); };
   }, [input]);
 
+  useEffect(() => {
+    const el = surgeBtnRef.current;
+    if (!el) return;
+    // Seed defaults only when absent so engineHelpers.syncSurgeAttributes exclusively owns both attributes.
+    if (!el.hasAttribute('data-surge-armed')) el.setAttribute('data-surge-armed', 'false');
+    if (!el.hasAttribute('data-horizon-lock')) el.setAttribute('data-horizon-lock', 'false');
+    const sync = () => {
+      setEngineSurgeArmed(el.getAttribute('data-surge-armed') === 'true');
+      setHorizonLocked(el.getAttribute('data-horizon-lock') === 'true');
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(el, { attributes: true, attributeFilter: ['data-surge-armed', 'data-horizon-lock'] });
+    return () => observer.disconnect();
+  }, []);
+
   const effectivePips = pipsEnabled ?? localPips;
   const throttleVal = DETENTS[throttleIdx];
   const fillPct = (throttleIdx / (DETENTS.length - 1)) * 100;
-  const surgeArmed = throttleVal >= 0.985;
+  const atMaxDetent = throttleVal >= 0.985;
 
   const commitDetent = (idx: number) => {
     const c = Math.max(0, Math.min(DETENTS.length - 1, idx));
@@ -150,17 +169,17 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
       {/* Left: Slotted Vertical Thrust Lever + Armed SURGE cap */}
       <div className="pointer-events-none flex flex-col items-start gap-1.5">
         <button
+          ref={surgeBtnRef}
           type="button"
           data-surge-control="true"
-          data-surge-armed={surgeArmed ? 'true' : 'false'}
-          data-horizon-lock="false"
           aria-label="Escape Surge"
+          aria-disabled={!engineSurgeArmed && !horizonLocked}
           onPointerDown={btnDown(() => inputRef.current?.requestSurge())}
           onPointerUp={btnEnd}
           onPointerCancel={btnEnd}
           onLostPointerCapture={btnEnd}
           onClick={(e) => { if (e.detail === 0) inputRef.current?.requestSurge(); }}
-          className="pointer-events-auto flex h-7 w-[78px] touch-none select-none items-center justify-center rounded-sm border border-slate-600/70 bg-slate-950/78 font-mono text-[8.5px] font-bold tracking-[0.14em] text-slate-500 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 data-[surge-armed=true]:border-amber-300 data-[surge-armed=true]:bg-amber-500/30 data-[surge-armed=true]:text-amber-100 data-[surge-armed=true]:shadow-[0_0_16px_rgba(245,158,11,0.55)] data-[horizon-lock=true]:animate-pulse data-[horizon-lock=true]:border-rose-400 data-[horizon-lock=true]:bg-rose-600/45 data-[horizon-lock=true]:text-rose-50 data-[horizon-lock=true]:shadow-[0_0_20px_rgba(244,63,94,0.75)] min-[420px]:w-[90px] min-[420px]:text-[9px] min-[420px]:tracking-[0.16em] sm:w-[102px]"
+          className="pointer-events-auto flex h-7 w-[78px] touch-none select-none items-center justify-center rounded-sm border border-slate-600/70 bg-slate-950/78 font-mono text-[8.5px] font-bold tracking-[0.14em] text-slate-500 opacity-70 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 data-[surge-armed=true]:border-amber-300 data-[surge-armed=true]:bg-amber-500/30 data-[surge-armed=true]:text-amber-100 data-[surge-armed=true]:opacity-100 data-[surge-armed=true]:shadow-[0_0_16px_rgba(245,158,11,0.55)] data-[horizon-lock=true]:animate-pulse data-[horizon-lock=true]:border-rose-400 data-[horizon-lock=true]:bg-rose-600/45 data-[horizon-lock=true]:text-rose-50 data-[horizon-lock=true]:opacity-100 data-[horizon-lock=true]:shadow-[0_0_20px_rgba(244,63,94,0.75)] min-[420px]:w-[90px] min-[420px]:text-[9px] min-[420px]:tracking-[0.16em] sm:w-[102px]"
         >
           SURGE
         </button>
@@ -173,16 +192,16 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
         >
           <div ref={trackRef} className="relative ml-2 h-full w-3 rounded-sm border border-slate-700/80 bg-[#05080f] shadow-[inset_0_2px_6px_rgba(0,0,0,0.9)] min-[420px]:w-4">
             <div aria-hidden="true" className="absolute inset-x-[2px] bottom-0 rounded-b-sm transition-[height] duration-75 min-[420px]:inset-x-[3px]"
-              style={{ height: `${fillPct}%`, background: surgeArmed ? 'linear-gradient(to top,#38bdf8,#f59e0b,#fef08a)' : 'linear-gradient(to top,#0ea5e9,#3ce3f0)' }} />
+              style={{ height: `${fillPct}%`, background: atMaxDetent ? 'linear-gradient(to top,#38bdf8,#f59e0b,#fef08a)' : 'linear-gradient(to top,#0ea5e9,#3ce3f0)' }} />
             <div aria-hidden="true"
               className="pointer-events-none absolute left-1/2 h-3.5 w-6 -translate-x-1/2 rounded-[3px] border border-slate-300/75 bg-gradient-to-b from-slate-500 via-slate-700 to-slate-900 shadow-[0_2px_6px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.4)] transition-[bottom] duration-75 min-[420px]:w-7 sm:w-8"
               style={{ bottom: `calc(${fillPct}% - 7px)` }}>
-              <span className={`mx-auto mt-[5px] block h-[2px] w-3.5 rounded-full min-[420px]:w-4 ${surgeArmed ? 'bg-amber-300' : 'bg-[#3ce3f0]'}`} />
+              <span className={`mx-auto mt-[5px] block h-[2px] w-3.5 rounded-full min-[420px]:w-4 ${atMaxDetent ? 'bg-amber-300' : 'bg-[#3ce3f0]'}`} />
             </div>
           </div>
           <div aria-hidden="true" className="ml-2.5 flex flex-1 flex-col-reverse justify-between py-0.5 font-mono text-[7px] font-semibold leading-none tracking-tight min-[420px]:ml-3.5 min-[420px]:text-[8px] sm:text-[9px]">
             {DETENTS.map((d, i) => (
-              <span key={d} className={i === throttleIdx ? (surgeArmed ? 'text-amber-200' : 'text-[#3ce3f0]') : 'text-slate-400/75'}>
+              <span key={d} className={i === throttleIdx ? (atMaxDetent ? 'text-amber-200' : 'text-[#3ce3f0]') : 'text-slate-400/75'}>
                 {d.toFixed(2)}c
               </span>
             ))}

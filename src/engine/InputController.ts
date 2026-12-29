@@ -18,6 +18,8 @@ function snapDetentIndex(value: number): number {
   return bestIdx;
 }
 
+const SURGE_BUFFER_S = 0.25;
+
 export class InputController {
   private readonly keys = new Set<string>();
   private readonly controlPointers = new Set<number>();
@@ -27,7 +29,8 @@ export class InputController {
   private engineOn = false;
   private detentIndex = 0;
   private throttle: number = THROTTLE_DETENTS[0];
-  private pendingSurge = false;
+  private pendingSurgeTimer = 0;
+  private lastSampleMs = 0;
   private pipsEnabled = true;
   private wheelAccum = 0;
   private readonly listeners = new Set<EngineToggleListener>();
@@ -69,6 +72,7 @@ export class InputController {
     this.controlPointers.clear();
     this.stickActivePointer = false;
     this.stickX = 0; this.stickY = 0; this.wheelAccum = 0;
+    this.pendingSurgeTimer = 0; this.lastSampleMs = 0;
   };
 
   private readonly onVisibilityChange = (): void => { if (document.hidden) this.clearAll(); };
@@ -112,8 +116,13 @@ export class InputController {
   requestWarp(): void { this.warpListeners.forEach((fn) => fn()); }
 
   requestSurge(): void {
-    this.pendingSurge = true;
+    this.pendingSurgeTimer = SURGE_BUFFER_S;
+    this.lastSampleMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     this.surgeListeners.forEach((fn) => fn());
+  }
+
+  clearSurge(): void {
+    this.pendingSurgeTimer = 0;
   }
 
   toggleEngine(): void { this.setEngineOn(!this.engineOn); }
@@ -177,7 +186,7 @@ export class InputController {
     );
   }
 
-  sample(): ControlInput {
+  sample(dtOverride?: number): ControlInput {
     let kx = 0; let ky = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) kx -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) kx += 1;
@@ -186,11 +195,18 @@ export class InputController {
     let x = this.stickX + kx; let y = this.stickY + ky;
     const len = Math.hypot(x, y);
     if (len > 1) { x /= len; y /= len; }
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const rawDt = dtOverride !== undefined
+      ? dtOverride
+      : (this.lastSampleMs > 0 ? (now - this.lastSampleMs) * 0.001 : 0);
+    const dt = Math.min(Math.max(rawDt, 0), 0.05);
+    this.lastSampleMs = now;
+    const surgeTrigger = this.pendingSurgeTimer > 0;
+    if (surgeTrigger) this.pendingSurgeTimer = Math.max(0, this.pendingSurgeTimer - dt);
     this.out.stickX = x; this.out.stickY = y;
     this.out.engineOn = this.engineOn;
     this.out.throttle = this.throttle;
-    this.out.surgeTrigger = this.pendingSurge;
-    this.pendingSurge = false;
+    this.out.surgeTrigger = surgeTrigger;
     return this.out;
   }
 

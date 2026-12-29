@@ -29,9 +29,9 @@ uniform float uLimbU1, uLimbU2, uRimStrength, uLaneSharpness, uHdrGain, uSolarWe
 
 varying highp vec3 vWorldRay;
 
-const mat2 GOLDEN_ROT = mat2(-0.7374, 0.6755, -0.6755, -0.7374);
-// exp2(-0.6): keeps ~18 cells on the far star disc and ~0.6-1.5 immense cells under the ship at h=18u.
-const float OCT_RATIO = 0.659753955;
+const highp mat2 GOLDEN_ROT = mat2(-0.7374, 0.6755, -0.6755, -0.7374);
+// Perspective-invariant octave ratio: keeps angular cell size constant while zooming into the photosphere.
+const highp float OCT_RATIO = 0.5;
 
 vec3 acesFilm(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -54,62 +54,75 @@ void main() {
   highp vec3 n = normalize(uStarToCam + q);
   highp float mu = max(0.0, dot(n, -d));
 
-  highp vec2 tanXY = vec2(dot(q, uTanX), dot(q, uTanY));
-  highp float logAlt = log2(max(uStarHR * 1200.0, 0.002));
-  float fOct = floor(logAlt);
-  float frac = logAlt - fOct;
-  float sA = uCellScale * exp2(0.6 * (9.0 - fOct));
-  float odd = mod(fOct, 2.0);
-  highp vec2 seedOff = vec2(uSeed * 0.137, uSeed * 0.293);
-  highp vec2 uvBase = tanXY * sA + seedOff;
-  highp vec2 uvNext = tanXY * (sA * OCT_RATIO) + seedOff;
+  // Azimuthal-equidistant arc-length projection removes 1/cos(theta) limb foreshortening.
+  highp vec2 tVec = vec2(dot(n, uTanX), dot(n, uTanY));
+  highp float sinPhi = length(tVec);
+  highp float cosPhi = max(dot(n, uStarToCam), 0.0);
+  highp float phi = atan(sinPhi, cosPhi);
+  highp float geoScale = sinPhi > 1e-5 ? (phi / sinPhi) : 1.0;
+  highp vec2 uvGeo = tVec * geoScale;
 
-  float tBoil = uTime * uBoilSpeed;
-  vec2 driftA = vec2(tBoil * 0.022, tBoil * 0.013);
-  vec2 driftB = vec2(-tBoil * 0.016, tBoil * 0.020);
+  highp float logAlt = log2(max(uStarHR * 1200.0, 0.002));
+  highp float fOct = floor(logAlt);
+  highp float frac = logAlt - fOct;
+  highp float sA = uCellScale * exp2(9.5 - fOct);
+  highp float odd = mod(fOct, 2.0);
+  highp vec2 seedOff = vec2(uSeed * 0.137, uSeed * 0.293);
+  highp vec2 uvBase = uvGeo * sA + seedOff;
+  highp vec2 uvNext = uvGeo * (sA * OCT_RATIO) + seedOff;
+
+  highp float tBoil = uTime * uBoilSpeed;
+  highp vec2 driftA = vec2(tBoil * 0.022, tBoil * 0.013);
+  highp vec2 driftB = vec2(-tBoil * 0.016, tBoil * 0.020);
   // Swap rotation and drift by octave parity so scale, orientation, and motion stay C0-continuous.
   highp vec2 uvA = mix(uvBase, GOLDEN_ROT * uvBase, odd) + mix(driftA, driftB, odd);
   highp vec2 uvB = mix(GOLDEN_ROT * uvNext, uvNext, odd) + mix(driftB, driftA, odd);
 
-  vec4 g = mix(texture2D(uGranTex, uvA), texture2D(uGranTex, uvB), frac * frac * (3.0 - 2.0 * frac));
+  vec4 g = mix(texture2D(uGranTex, uvA), texture2D(uGranTex, uvB), float(frac * frac * (3.0 - 2.0 * frac)));
   float rawLane = mix(0.62, g.r, uHasGranTex);
   float rawDome = mix(0.65, g.g, uHasGranTex);
   float warp = mix(0.5, g.b, uHasGranTex);
   float fine = mix(0.5, g.a, uHasGranTex);
 
-  float lane = smoothstep(mix(0.05, 0.10, uLaneSharpness), mix(0.54, 0.30, uLaneSharpness), rawLane + (warp - 0.5) * 0.06);
-  float dome = clamp(rawDome * 0.78 + 0.22 + (fine - 0.34) * 0.16, 0.0, 1.0);
-  float cellHeat = clamp(mix(dome * 0.80, lane * (0.42 + 0.58 * dome), clamp(uContrast * 1.9, 0.0, 1.0)), 0.0, 1.0);
-  float spotMask = (1.0 - smoothstep(uSpotThresh - 0.12, uSpotThresh, warp)) * min(uSpotStrength, 0.35);
-  float heat = clamp(cellHeat * (1.0 - spotMask * 0.55), 0.0, 1.0);
+  highp float laneSignal = float(rawLane) + (float(warp) - 0.5) * 0.08 + (float(fine) - 0.5) * 0.05;
+  highp float laneLo = mix(0.01, 0.03, uLaneSharpness);
+  highp float laneHi = mix(0.76, 0.54, uLaneSharpness);
+  // Soft single ramp widened by highp derivative and grazing angle avoids aliased stained-glass cracks.
+  highp float laneFw = min(fwidth(laneSignal), 0.35);
+  highp float graze = 1.0 - mu;
+  float lane = float(smoothstep(max(0.0, laneLo - laneFw * 0.35), laneHi + laneFw * 1.45 + graze * graze * 0.14, laneSignal));
+  float dome = clamp(rawDome * 0.72 + 0.28 + (fine - 0.42) * 0.22 + (warp - 0.5) * 0.10, 0.0, 1.0);
+  float cellHeat = clamp(mix(dome * 0.86, lane * (0.34 + 0.66 * dome), clamp(uContrast * 1.75, 0.0, 1.0)), 0.0, 1.0);
+  float spotMask = (1.0 - smoothstep(uSpotThresh - 0.14, uSpotThresh, warp)) * min(uSpotStrength, 0.32);
+  float heat = clamp(cellHeat * (1.0 - spotMask * 0.50), 0.0, 1.0);
 
-  // DKIST solar ramp: crisp narrow #1E0B02 espresso gutters -> copper -> bright gold -> incandescent #FFF8DC cream.
-  vec3 cEspresso = vec3(0.118, 0.043, 0.008), cBronze = vec3(0.420, 0.160, 0.014);
-  vec3 cCopper = vec3(0.780, 0.390, 0.065), cGold = vec3(1.000, 0.720, 0.180);
-  vec3 cCream = vec3(1.000, 0.960, 0.780);
-  vec3 dkist = mix(cEspresso, cBronze, smoothstep(0.04, 0.22, heat));
-  dkist = mix(dkist, cCopper, smoothstep(0.20, 0.44, heat));
-  dkist = mix(dkist, cGold, smoothstep(0.42, 0.72, heat));
-  dkist = mix(dkist, cCream, smoothstep(0.70, 0.96, heat));
+  // DKIST solar ramp: molten bronze gutters -> amber -> rich gold -> incandescent warm cream peaks.
+  vec3 cEspresso = vec3(0.140, 0.032, 0.004), cBronze = vec3(0.540, 0.175, 0.012);
+  vec3 cCopper = vec3(0.920, 0.420, 0.045), cGold = vec3(1.000, 0.680, 0.120);
+  vec3 cCream = vec3(1.000, 0.900, 0.520);
+  vec3 dkist = mix(cEspresso, cBronze, smoothstep(0.03, 0.26, heat));
+  dkist = mix(dkist, cCopper, smoothstep(0.22, 0.48, heat));
+  dkist = mix(dkist, cGold, smoothstep(0.45, 0.74, heat));
+  dkist = mix(dkist, cCream, smoothstep(0.72, 0.98, heat));
 
-  vec3 specDark = uCoronaColor * mix(0.26, 0.06, uLaneSharpness);
-  vec3 spectral = mix(specDark, mix(uCoronaColor, uCoreColor, 0.65), smoothstep(0.08, 0.46, heat));
-  spectral = mix(spectral, mix(uCoreColor, vec3(1.0, 0.97, 0.88), 0.42), smoothstep(0.46, 0.94, heat));
+  vec3 specDark = uCoronaColor * mix(0.28, 0.08, uLaneSharpness);
+  vec3 spectral = mix(specDark, mix(uCoronaColor, uCoreColor, 0.65), smoothstep(0.08, 0.48, heat));
+  spectral = mix(spectral, mix(uCoreColor, vec3(1.0, 0.95, 0.82), 0.38), smoothstep(0.48, 0.95, heat));
   vec3 surfaceCol = mix(spectral, dkist, uSolarWeight);
 
-  // Magnetic bright points tucked strictly inside dark intergranular gutters.
-  float inGutter = 1.0 - smoothstep(0.03, 0.22, rawLane);
-  float brightPt = smoothstep(0.72, 0.94, fine) * inGutter * clamp(uContrast * 2.4, 0.0, 1.0) * (1.0 - spotMask * 0.5);
-  surfaceCol += mix(uCoreColor, cCream, 0.65) * brightPt * 1.15;
+  // Magnetic bright points tucked softly inside warm intergranular lanes.
+  float inGutter = 1.0 - smoothstep(0.04, 0.28, rawLane);
+  float brightPt = smoothstep(0.72, 0.94, fine) * inGutter * clamp(uContrast * 2.2, 0.0, 1.0) * (1.0 - spotMask * 0.5);
+  surfaceCol += mix(uCoreColor, cCream, 0.55) * brightPt * 0.95;
 
   float oneMinusMu = 1.0 - float(mu);
   float oneMinusMu2 = oneMinusMu * oneMinusMu;
-  float limbDark = clamp(1.0 - uLimbU1 * oneMinusMu - uLimbU2 * oneMinusMu2, 0.22, 1.0);
+  float limbDark = clamp(1.0 - uLimbU1 * oneMinusMu - uLimbU2 * oneMinusMu2, 0.24, 1.0);
   float rim = oneMinusMu2 * oneMinusMu2;
-  float cellMod = mix(0.26, 1.48, heat);
-  // Keep close photosphere intensity below ACES desaturation knee so cells stay vivid gold/orange.
+  float cellMod = mix(0.32, 1.38, heat);
+  // Keep close photosphere intensity below ACES desaturation knee so cells stay vivid gold/amber.
   float starExp = 0.78 * max(0.85, min(1.15, uExposure));
-  vec3 hdr = surfaceCol * cellMod * limbDark * max(1.30, uHdrGain * 0.80) * (1.0 - spotMask * 0.35);
+  vec3 hdr = surfaceCol * cellMod * limbDark * max(1.30, uHdrGain * 0.80) * (1.0 - spotMask * 0.32);
   hdr += mix(uCoronaColor, cGold, uSolarWeight * 0.45) * (rim * uRimStrength * 0.75 + rim * rim * 0.55);
   gl_FragColor = vec4(acesFilm(hdr * starExp), alpha);
 }

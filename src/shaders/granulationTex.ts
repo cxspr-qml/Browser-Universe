@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 
 const DEFAULT_SEED = 19057;
-const GRID_CELLS = 12;
-const HIGH_RES = 512;
-const LOW_RES = 256;
+const GRID_CELLS = 16;
+const TEX_RES = 512;
 
 function createRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -51,22 +50,21 @@ function periodicValueNoise(u: number, v: number, period: number, seed: number):
 }
 
 function periodicFbm(u: number, v: number, seed: number): number {
-  const o1 = periodicValueNoise(u, v, 4, seed);
-  const o2 = periodicValueNoise(u, v, 8, seed + 31);
-  const o3 = periodicValueNoise(u, v, 16, seed + 67);
-  return o1 * 0.56 + o2 * 0.30 + o3 * 0.14;
+  const o1 = periodicValueNoise(u, v, 8, seed);
+  const o2 = periodicValueNoise(u, v, 16, seed + 31);
+  const o3 = periodicValueNoise(u, v, 32, seed + 67);
+  return o1 * 0.50 + o2 * 0.32 + o3 * 0.18;
 }
 
 // CPU-baked seamless toroidal RGBA8 granulation map (no FBOs or float extensions required).
-export function createGranulationTexture(isHighEnd: boolean): THREE.DataTexture {
-  const size = isHighEnd ? HIGH_RES : LOW_RES;
+export function createGranulationTexture(_isHighEnd = false): THREE.DataTexture {
+  const size = TEX_RES;
   const data = new Uint8Array(size * size * 4);
   const rng = createRng(DEFAULT_SEED);
   const cellCount = GRID_CELLS * GRID_CELLS;
 
   const seedX = new Float32Array(cellCount);
   const seedY = new Float32Array(cellCount);
-  const seedBias = new Float32Array(cellCount);
   const seedBright = new Float32Array(cellCount);
   const seedPore = new Float32Array(cellCount);
 
@@ -75,15 +73,13 @@ export function createGranulationTexture(isHighEnd: boolean): THREE.DataTexture 
       const idx = cy * GRID_CELLS + cx;
       seedX[idx] = cx + 0.14 + rng() * 0.72;
       seedY[idx] = cy + 0.14 + rng() * 0.72;
-      // Small additive weights vary polygonal cell sizes organically without collapsing cells.
-      seedBias[idx] = (rng() - 0.5) * 0.18;
-      seedBright[idx] = 0.78 + rng() * 0.28;
+      seedBright[idx] = 0.76 + rng() * 0.32;
       seedPore[idx] = rng();
     }
   }
 
   const invSize = 1 / size;
-  const warpAmp = 0.036;
+  const warpAmp = 0.068;
 
   for (let py = 0; py < size; py++) {
     const v = (py + 0.5) * invSize;
@@ -104,11 +100,10 @@ export function createGranulationTexture(isHighEnd: boolean): THREE.DataTexture 
       let f1 = 1e9;
       let f2 = 1e9;
       let f3 = 1e9;
-      let bestRawD = 1e9;
       let bestBright = 1.0;
       let bestPore = 0.0;
 
-      // 5x5 periodic neighborhood guarantees exact F1/F2/F3 with jitter + additive size weights.
+      // 5x5 periodic neighborhood guarantees exact toroidal F1/F2/F3 under jitter + warp.
       for (let oy = -2; oy <= 2; oy++) {
         let ny = baseCy + oy;
         let wrapY = 0;
@@ -133,13 +128,11 @@ export function createGranulationTexture(isHighEnd: boolean): THREE.DataTexture 
           const idx = rowOffset + nx;
           const dx = seedX[idx] + wrapX - gx;
           const dy = seedY[idx] + wrapY - gy;
-          const rawD = Math.sqrt(dx * dx + dy * dy);
-          const d = rawD + seedBias[idx];
+          const d = Math.sqrt(dx * dx + dy * dy);
           if (d < f1) {
             f3 = f2;
             f2 = f1;
             f1 = d;
-            bestRawD = rawD;
             bestBright = seedBright[idx];
             bestPore = seedPore[idx];
           } else if (d < f2) {
@@ -152,22 +145,20 @@ export function createGranulationTexture(isHighEnd: boolean): THREE.DataTexture 
       }
 
       const edge = Math.max(0, f2 - f1);
-      // Ultra-narrow espresso gutter width matching crisp polygonal DKIST granulation.
-      const laneEdgeLo = 0.005 + warpVal * 0.006;
-      const laneEdgeHi = 0.048 + warpVal * 0.018;
-      const laneMask = smoothstep(laneEdgeLo, laneEdgeHi, edge);
+      // Pure Euclidean f2 - f1: unbroken core below 0.015, soft pillowy shoulder out to 0.22.
+      const laneMask = Math.pow(smoothstep(0.015, 0.22, edge), 0.78);
 
-      // Flat-topped convex granule dome filling tightly to the narrow dark gutter.
-      const normDist = clamp01(bestRawD / 0.84);
-      const parabolic = 1 - normDist * normDist * 0.65;
-      const dome = clamp01((parabolic * 0.78 + smoothstep(0, 1, 1 - normDist) * 0.22) * bestBright);
+      // Softly rounded convex granule dome rising organically out of the warm intergranular lane.
+      const normDist = clamp01(f1 / 0.80);
+      const parabolic = 1 - normDist * normDist * 0.72;
+      const dome = clamp01((parabolic * 0.68 + smoothstep(0, 1, 1 - normDist) * 0.32) * bestBright);
 
       // Micro-plasma turbulence plus occasional bright magnetic points tucked in dark junctions.
       const microA = periodicValueNoise(u, v, 24, 307);
       const microB = periodicValueNoise(u, v, 48, 419);
       const micro = microA * 0.62 + microB * 0.38;
 
-      const vertexProximity = (1 - smoothstep(0.015, 0.075, edge)) * (1 - smoothstep(0.02, 0.12, f3 - f2));
+      const vertexProximity = (1 - smoothstep(0.015, 0.11, edge)) * (1 - smoothstep(0.02, 0.14, f3 - f2));
       const speckNoise = smoothstep(0.76, 0.96, periodicValueNoise(u, v, 36, 521));
       const magPoint = vertexProximity * speckNoise * (bestPore > 0.35 ? 1.0 : 0.35);
       const alphaCh = clamp01(micro * 0.68 + magPoint * 0.95);

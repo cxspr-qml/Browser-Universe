@@ -16,6 +16,8 @@ export class AudioEngine {
   private lastThrottle = -1;
   private lastGrav = -1;
   private lastSurge = false;
+  private lastAsteroidImpactTime = -1;
+  private lastMicroImpactTime = -1;
   private disposed = false;
 
   unlock(): void {
@@ -133,6 +135,75 @@ export class AudioEngine {
 
   playWarp(): void {
     this.playBurst(180, 1400, 260, 2.0, 0.28, 2.3, 0.2);
+  }
+
+  playAsteroidImpact(): void {
+    this.unlock();
+    const ctx = this.ctx; const master = this.masterGain; const buffer = this.noiseBuffer;
+    if (!ctx || !master || !buffer || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    if (now - this.lastAsteroidImpactTime < 0.18) return;
+    this.lastAsteroidImpactTime = now;
+
+    // 1. Sub-thump hull punch: 95 -> 28 Hz triangle pitch sweep.
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(95, now);
+    osc.frequency.exponentialRampToValueAtTime(28, now + 0.26);
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.0005, now);
+    subGain.gain.linearRampToValueAtTime(0.36, now + 0.008);
+    subGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.30);
+    osc.connect(subGain); subGain.connect(master);
+    osc.start(now); osc.stop(now + 0.33);
+
+    // 2. High-energy crack burst (3.2 - 4.8 kHz bandpass) reusing shared noise buffer.
+    const crackFreq = 3200 + (((now * 913.7) % 1 + 1) % 1) * 1600;
+    const crackSrc = ctx.createBufferSource();
+    crackSrc.buffer = buffer; crackSrc.loop = true;
+    const crackBp = ctx.createBiquadFilter();
+    crackBp.type = 'bandpass'; crackBp.Q.setValueAtTime(1.6, now);
+    crackBp.frequency.setValueAtTime(crackFreq, now);
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(0.0005, now);
+    crackGain.gain.linearRampToValueAtTime(0.30, now + 0.006);
+    crackGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.095);
+    crackSrc.connect(crackBp); crackBp.connect(crackGain); crackGain.connect(master);
+    crackSrc.start(now, (now * 0.29) % 0.8); crackSrc.stop(now + 0.12);
+
+    // 3. Gravel debris noise tail (1.1 kHz filtered) reusing shared noise buffer.
+    const gravelSrc = ctx.createBufferSource();
+    gravelSrc.buffer = buffer; gravelSrc.loop = true;
+    const gravelBp = ctx.createBiquadFilter();
+    gravelBp.type = 'bandpass'; gravelBp.Q.setValueAtTime(1.05, now);
+    gravelBp.frequency.setValueAtTime(1100, now);
+    gravelBp.frequency.exponentialRampToValueAtTime(520, now + 0.42);
+    const gravelGain = ctx.createGain();
+    gravelGain.gain.setValueAtTime(0.0005, now + 0.015);
+    gravelGain.gain.linearRampToValueAtTime(0.18, now + 0.055);
+    gravelGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.44);
+    gravelSrc.connect(gravelBp); gravelBp.connect(gravelGain); gravelGain.connect(master);
+    gravelSrc.start(now + 0.015, (now * 0.53) % 0.8); gravelSrc.stop(now + 0.48);
+  }
+
+  playMicroImpact(): void {
+    const ctx = this.ctx; const master = this.masterGain; const buffer = this.noiseBuffer;
+    if (!ctx || !master || !buffer || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    if (now - this.lastMicroImpactTime < 0.09) return;
+    this.lastMicroImpactTime = now;
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer; src.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.Q.setValueAtTime(3.6, now);
+    bp.frequency.setValueAtTime(4600 + (((now * 617.3) % 1 + 1) % 1) * 3200, now);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0005, now);
+    gain.gain.linearRampToValueAtTime(0.055, now + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.024);
+    src.connect(bp); bp.connect(gain); gain.connect(master);
+    src.start(now, (now * 0.43) % 0.8); src.stop(now + 0.04);
   }
 
   update(throttle: number, engineOn: boolean, gravG: number, surgeActive: boolean): void {

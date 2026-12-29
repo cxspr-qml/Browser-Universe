@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { smoothstep } from '../sim/math';
 
 const BOX_SIZE = 3200;
 const HALF_BOX = BOX_SIZE * 0.5;
@@ -148,17 +149,26 @@ export class OuterRimField {
     velDirX: number, velDirY: number, velDirZ: number,
     beta: number, elapsed: number, alpha: number
   ): void {
-    const vis = alpha > 0.002 && !this.disposed;
-    this.mesh.visible = vis;
-    if (!vis) return;
+    if (this.disposed || beta > 0.65) {
+      this.mesh.visible = false;
+      return;
+    }
+    const safeBeta = Math.max(0, Math.min(0.65, beta));
+    const betaFade = 1 - smoothstep(0.45, 0.65, safeBeta);
+    const effBlend = Math.max(0, Math.min(1, alpha)) * betaFade;
+    if (effBlend <= 0.002) {
+      this.mesh.visible = false;
+      return;
+    }
+    this.mesh.visible = true;
     // Float64 modulo wrap before float32 uniform upload avoids jitter at 50+ AU.
     this.mat.uniforms.uShipPos.value.set(wrapMod(shipX, BOX_SIZE), wrapMod(shipY, BOX_SIZE), wrapMod(shipZ, BOX_SIZE));
     const len = Math.hypot(velDirX, velDirY, velDirZ);
     if (len > 1e-4) this.mat.uniforms.uVelDir.value.set(velDirX / len, velDirY / len, velDirZ / len);
     else this.mat.uniforms.uVelDir.value.set(0, 0, -1);
-    this.mat.uniforms.uBeta.value = Math.max(0, Math.min(0.99, beta));
+    this.mat.uniforms.uBeta.value = safeBeta;
     this.mat.uniforms.uElapsed.value = elapsed;
-    this.mat.uniforms.uAlpha.value = Math.max(0, Math.min(1, alpha));
+    this.mat.uniforms.uAlpha.value = effBlend;
   }
 
   dispose(): void {

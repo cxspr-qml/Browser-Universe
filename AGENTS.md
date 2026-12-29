@@ -151,3 +151,13 @@ Before considering any milestone complete, verify:
    - All 6 rear Earth-memory stickers intact and legible.
    - Wide AU-scale separation between central star(s) and planets.
    - Three consecutive Warp jumps succeed with clean GPU memory disposal.
+
+## Pass & Graphics Guardrails (Pass 9+)
+
+- **Pass Naming & Tagging**: Use whole-number pass names only (`Pass 9`, `Pass 10`, ...). Always tag `pass-<N-1>-stable` before starting Pass `N`.
+- **Line & Allocation Budgets**: Strict `< 300` lines per source file under `src/`, 100% procedural, zero GC allocations in `requestAnimationFrame`, physics, or render loops.
+- **60 fps Cross-Platform Floor & Dynamic DPR**: Locked 60 fps floor across Mali-G57 MC2, iPhone Safari WebKit WebGL2, and desktop. Automatic dynamic DPR scaler (`src/engine/dynamicDpr.ts`) steps `1.5 -> 1.0` when rolling frame time exceeds `16.8 ms` and recovers gently below `13.5 ms`.
+- **GLSL ES 3.00 Strictness**: Never use GLSL ES 3.00 reserved keywords (`active`, `sample`, `filter`, `output`, `input`, etc.) or `discard` / `gl_FragDepth`. In `mediump` fragment shaders, scale small squared distances by `100.0` (e.g. `dot(v * 10.0, v * 10.0)`) to avoid FP16 underflow.
+- **Aesthetic Discipline**: Heavy realism first, subtle awe second. Keep the central forward viewport clean and legible across canopy optics, star streaks, and planetary dives.
+- **Protected Baseline Subsystems**: Keep current planet/star sizes, `src/cockpit/`, `src/engine/shaders/cockpitShaders.ts`, and `src/shaders/systemShaders.ts` untouched. Custom 3D ship geometry and 4D black hole tesseract rendering are reserved for future passes.
+- **Active Pass 8/9 Constants (`src/sim/constants.ts`)**: `R_STAR_DEFAULT_U = 18600`, decoupled `AU_TO_U = 224000`, `SPACE_FAR = 100000`, `HORIZON_D0 = 8000`, `HORIZON_L = 12000`, and `THROTTLE_DETENTS = [0, 0.1, 0.25, 0.35, 0.5, 0.75, 0.99]`.

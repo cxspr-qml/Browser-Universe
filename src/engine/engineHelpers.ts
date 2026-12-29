@@ -8,6 +8,7 @@ import type { InterstellarSnapshot } from '../sim/interstellarController';
 import type { ShipState, StarSystem, SystemArchetype, Vec3d } from '../types/space';
 
 export interface TelemetryFx { streaksVisible: boolean; rimVisible: boolean; shatterCount: number; }
+export interface TelemetryEnv { cdlodNodes: number; stormActive: boolean; dpr: number; }
 export interface SurgeDomCache { el: HTMLElement | null; lastArmed: string; lastLock: string; }
 export interface PlanetPipProjector {
   pool: PlanetPipItem[]; clusterPool: PlanetPipItem[]; out: PlanetPipItem[];
@@ -208,7 +209,7 @@ export function applyCruisePinpoints(
 
 export function writeTelemetryDataset(
   system: StarSystem, s: ShipState, warpPhase: string, glare: GlareState,
-  landmarks: string[], starHR: number, interstellar?: InterstellarSnapshot, fx?: TelemetryFx
+  landmarks: string[], starHR: number, interstellar?: InterstellarSnapshot, fx?: TelemetryFx, env?: TelemetryEnv
 ): void {
   const d = document.body.dataset;
   d.state = 'playing'; d.system = `${system.gx},${system.gy},${system.gz}`;
@@ -227,8 +228,12 @@ export function writeTelemetryDataset(
   }
   if (fx) {
     d.streaksVisible = fx.streaksVisible ? 'true' : 'false';
-    d.rimVisible = fx.rimVisible ? 'true' : 'false';
-    d.shatterCount = String(fx.shatterCount);
+    d.rimVisible = fx.rimVisible ? 'true' : 'false'; d.shatterCount = String(fx.shatterCount);
+  }
+  if (env) {
+    d.surfacePhase = s.surfacePhase; d.biomeName = s.biomeName;
+    d.isLanded = s.isLanded ? 'true' : 'false'; d.altToSurface = String(Math.round(s.altToSurface));
+    d.cdlodNodes = String(env.cdlodNodes); d.stormActive = env.stormActive ? 'true' : 'false'; d.dpr = env.dpr.toFixed(2);
   }
 }
 

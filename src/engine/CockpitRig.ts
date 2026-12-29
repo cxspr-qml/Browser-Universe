@@ -188,7 +188,7 @@ export class CockpitRig {
     this.screenMaterial.uniforms.uTime.value = this.screenTime;
     this.screenMaterial.uniforms.uWarpPulse.value = warp.warpPulse;
 
-    this.microImpacts.update(safeDt, warp.phase === 'idle' ? state.beta : 0, this.camera.aspect, onMicroImpact);
+    this.microImpacts.update(safeDt, warp.phase === 'idle' ? state.beta : 0, this.camera.aspect, onMicroImpact, this.screenTime % 60.0);
 
     this.camera.quaternion.copy(lookQuat);
     this.root.position.set(

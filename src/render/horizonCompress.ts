@@ -13,8 +13,8 @@ export interface CompressedPoint {
 
 /**
  * Logarithmic C1 radial compression preserving exact angular diameter.
- * r <= D0: identity. r > D0: D0 + L * log1p((r - D0) / L).
- * Keeps 20,000,000 u inside camera far = 45,000 u with strong 24-bit depth margin.
+ * r <= D0 (8000): identity. r > D0: D0 + L * log1p((r - D0) / L) with L = 12000.
+ * Keeps 20,000,000 u inside camera far = 100,000 u with strong 24-bit depth margin.
  */
 export function compressDistance(r: number): number {
   if (!Number.isFinite(r) || r <= 0) return 0;

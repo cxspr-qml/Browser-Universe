@@ -7,7 +7,7 @@ function hexToRgb01(hex: string): [number, number, number] {
 
 // Weights sum to 100.0% with elevated O/B frequency for spectral variety.
 // Luminosity is scaled relative to G = 1.0 for playable frost-line and glare ranges;
-// radiusScale multiplies R_STAR_DEFAULT_U (2800 u) into STAR_RADIUS_MIN_U..MAX_U.
+// radiusScale multiplies R_STAR_DEFAULT_U (18600 u) into STAR_RADIUS_MIN_U..MAX_U.
 export const STAR_CATALOG: readonly StarSpec[] = [
   {
     cls: 'O',

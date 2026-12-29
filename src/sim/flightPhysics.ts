@@ -1,52 +1,23 @@
 import type { ControlInput, PlanetBody, ShipState, StarSystem, Vec3d } from '../types/space';
-import { BH_LOCK_RATIO, CRUISE_BASE, CRUISE_MAX, CRUISE_SLOPE, SOI_BLEND_INNER, SOI_ORBIT_MULT, SOI_RADIUS_MULT, SURGE_COOLDOWN_S, SURGE_DURATION_S, SURGE_IMPULSE_U } from './constants';
+import {
+  BH_LOCK_RATIO, CRUISE_MAX, SOI_BLEND_INNER, SOI_ORBIT_MULT, SOI_RADIUS_MULT,
+  STAR_FLOOR_GIANT_U, STAR_FLOOR_U, SURGE_COOLDOWN_S, SURGE_DURATION_S, SURGE_IMPULSE_U,
+  getBiomeCushionRatio,
+} from './constants';
+import {
+  BH_INFALL_FLOOR_RATIO, BH_MU_SCALE, DRAG_ENGINE_OFF, MAX_BANK_RAD, MAX_GRAV_ACCEL, MAX_GRAV_G,
+  MAX_LEAD_PITCH_RAD, MAX_LEAD_YAW_RAD, MAX_PITCH_RAD, ONE_G, PITCH_RATE, STAR_HEAT_BAND,
+  STAR_MU_SCALE, YAW_RATE, applyPlanetCushion, clampFloor, computeAdaptiveCruiseSpeed,
+  computeDragRate, computeTargetCruiseSpeed, createShipStateForSystem,
+} from './flightMetrics';
 import { rotateByInverseQuat, shapeRadialStick, smoothstep, stepSpring, writeHorizonQuaternion } from './math';
 
-export const ONE_G = 14.0;
-export const MAX_GRAV_G = 18.0;
-export const MAX_GRAV_ACCEL = ONE_G * MAX_GRAV_G;
-export const CUSHION_RATIO = 1.12;
-export const STAR_HEAT_BAND = 120;
-export const STAR_FLOOR_U = 18;
-export const BH_INFALL_FLOOR_RATIO = 0.78;
-export const STAR_MU_SCALE = 6.4e8;
-export const BH_MU_SCALE = 6.0e7;
-export const DRAG_ENGINE_ON = 1.2;
-export const DRAG_ENGINE_OFF = 0.06;
-export const MAX_PITCH_RAD = (78 * Math.PI) / 180;
-export const MAX_BANK_RAD = (18 * Math.PI) / 180;
-export const MAX_LEAD_YAW_RAD = (7.5 * Math.PI) / 180;
-export const MAX_LEAD_PITCH_RAD = (5.0 * Math.PI) / 180;
-export const YAW_RATE = 1.25;
-export const PITCH_RATE = 1.05;
-
-export function computeAdaptiveCruiseSpeed(targetDist: number): number {
-  const d = Number.isFinite(targetDist) ? Math.max(0, targetDist) : 0;
-  return Math.min(CRUISE_MAX, Math.max(CRUISE_BASE, CRUISE_BASE + CRUISE_SLOPE * d));
-}
-
-export function createShipStateForSystem(system: StarSystem): ShipState {
-  const s: ShipState = {
-    posX: system.spawnPos.x, posY: system.spawnPos.y, posZ: system.spawnPos.z,
-    velX: 0, velY: 0, velZ: 0, relSpeed: 0,
-    yaw: system.spawnYaw, pitch: system.spawnPitch,
-    bankAngle: 0, bankVel: 0, leadYaw: 0, leadYawVel: 0, leadPitch: 0, leadPitchVel: 0,
-    quat: { x: 0, y: 0, z: 0, w: 1 },
-    speed: 0, targetSpeed: CRUISE_BASE, throttleBlend: 0, throttle: 0, beta: 0,
-    surgeTimer: 0, surgeCooldown: 0, surgeArmed: false,
-    horizonLocked: false, bhRadiusRatio: 999, infallDarkness: 0,
-    gravPullX: 0, gravPullY: 0, gravPullZ: 0, gravMag: 0, gravG: 0,
-    gravLocalX: 0, gravLocalY: 0, gravLocalZ: 0,
-    nearestName: system.planets[0]?.name ?? system.name, nearestDistance: 0, nearestSurfaceDist: 0,
-    cushionActive: false, starHeat: 0, engineOn: false,
-    activeFrame: { bodyId: null, blend: 0, velX: 0, velY: 0, velZ: 0 },
-    starLightDirX: -0.4, starLightDirY: 0.2, starLightDirZ: -0.85,
-    starLightR: 0.85, starLightG: 0.92, starLightB: 1.0,
-    starClass: system.stars[0]?.cls ?? 'BH',
-  };
-  writeHorizonQuaternion(s.yaw, s.pitch, 0, s.quat);
-  return s;
-}
+export {
+  BH_INFALL_FLOOR_RATIO, BH_MU_SCALE, DRAG_ENGINE_OFF, MAX_BANK_RAD, MAX_GRAV_ACCEL, MAX_GRAV_G,
+  MAX_LEAD_PITCH_RAD, MAX_LEAD_YAW_RAD, MAX_PITCH_RAD, ONE_G, PITCH_RATE, STAR_FLOOR_GIANT_U,
+  STAR_FLOOR_U, STAR_HEAT_BAND, STAR_MU_SCALE, YAW_RATE, computeAdaptiveCruiseSpeed,
+  computeDragRate, computeTargetCruiseSpeed, createShipStateForSystem,
+};
 
 const _stick = { x: 0, y: 0 };
 const _spring = { value: 0, velocity: 0 };
@@ -55,18 +26,6 @@ const _bp: Vec3d = { x: 0, y: 0, z: 0 };
 const _bv: Vec3d = { x: 0, y: 0, z: 0 };
 const _curr: Vec3d = { x: 0, y: 0, z: 0 };
 const _prev: Vec3d = { x: 0, y: 0, z: 0 };
-
-function clampFloor(state: ShipState, cx: number, cy: number, cz: number, safeD: number): boolean {
-  const dx = cx - state.posX; const dy = cy - state.posY; const dz = cz - state.posZ;
-  const dist = Math.hypot(dx, dy, dz);
-  if (dist >= safeD) return false;
-  const ok = dist > 1e-3;
-  const nx = ok ? dx / dist : 0; const ny = ok ? dy / dist : 0; const nz = ok ? dz / dist : 1;
-  state.posX = cx - nx * safeD; state.posY = cy - ny * safeD; state.posZ = cz - nz * safeD;
-  const vn = state.velX * nx + state.velY * ny + state.velZ * nz;
-  if (vn > 0) { state.velX -= nx * vn; state.velY -= ny * vn; state.velZ -= nz * vn; }
-  return true;
-}
 
 export function stepFlightPhysics(
   state: ShipState, input: ControlInput, system: StarSystem, simTime: number, rawDt: number, freezeControls = false
@@ -198,7 +157,7 @@ export function stepFlightPhysics(
   }
 
   const alt = Number.isFinite(nearestSurf) ? Math.max(0, nearestSurf) : 0;
-  const targetSpd = state.engineOn ? computeAdaptiveCruiseSpeed(alt) * (rawThrottle / 0.99) : 0;
+  const targetSpd = computeTargetCruiseSpeed(alt, rawThrottle, state.engineOn, state.cushionActive);
   state.targetSpeed = targetSpd;
   const throttleGoal = surging ? 1 : (state.engineOn ? rawThrottle / 0.99 : 0);
   state.throttleBlend += (throttleGoal - state.throttleBlend) * (1 - Math.exp(-5.0 * dt));
@@ -210,7 +169,9 @@ export function stepFlightPhysics(
     if (tOut > 0) { tx -= bhOutX * tOut; ty -= bhOutY * tOut; tz -= bhOutZ * tOut; }
   }
 
-  const damp = Math.exp(-(state.engineOn || surging ? DRAG_ENGINE_ON : DRAG_ENGINE_OFF) * dt);
+  const curSpd = Math.hypot(state.velX, state.velY, state.velZ);
+  const dragRate = computeDragRate(state.engineOn, surging, targetSpd, curSpd);
+  const damp = Math.exp(-dragRate * dt);
   const gain = state.engineOn ? 1 - damp : 0;
   const gScale = surging ? 0.15 : 1.0;
   state.velX = state.velX * damp + tx * gain + gx * gScale * dt;
@@ -230,14 +191,15 @@ export function stepFlightPhysics(
   state.posY += state.velY * dt + dispY;
   state.posZ += state.velZ * dt + dispZ;
 
-  // Non-penetrating star photosphere floor strictly at surf = 18 u (no heat repulsion blast).
+  // Non-penetrating photosphere floor scaled up for giants (no heat repulsion blast).
   for (let i = 0; i < system.stars.length; i++) {
     const st = system.stars[i];
     st.getPosition(simTime, _bp);
-    const safeD = st.radius + STAR_FLOOR_U;
+    const floorU = st.isGiant ? STAR_FLOOR_GIANT_U : STAR_FLOOR_U;
+    const safeD = st.radius + floorU;
     if (clampFloor(state, _bp.x, _bp.y, _bp.z, safeD)) {
       cushionActive = true;
-      if (STAR_FLOOR_U < nearestSurf) { nearestSurf = STAR_FLOOR_U; nearestDist = safeD; nearestName = st.name; }
+      if (floorU < nearestSurf) { nearestSurf = floorU; nearestDist = safeD; nearestName = st.name; }
     }
   }
 
@@ -258,16 +220,9 @@ export function stepFlightPhysics(
   for (let i = 0; i < system.planets.length; i++) {
     const pl = system.planets[i];
     pl.getPosition(simTime, _bp);
-    const minDist = pl.radius * CUSHION_RATIO;
-    const rx = state.posX - _bp.x; const ry = state.posY - _bp.y; const rz = state.posZ - _bp.z;
-    const dist = Math.hypot(rx, ry, rz);
-    if (dist < minDist) {
+    const minDist = pl.radius * getBiomeCushionRatio(pl.biome);
+    if (applyPlanetCushion(state, _bp.x, _bp.y, _bp.z, minDist)) {
       cushionActive = true;
-      const ok = dist > 1e-4;
-      const nx = ok ? rx / dist : 0; const ny = ok ? ry / dist : 1; const nz = ok ? rz / dist : 0;
-      state.posX = _bp.x + nx * minDist; state.posY = _bp.y + ny * minDist; state.posZ = _bp.z + nz * minDist;
-      const vn = state.velX * nx + state.velY * ny + state.velZ * nz;
-      if (vn < 0) { state.velX -= nx * vn * 1.18; state.velY -= ny * vn * 1.18; state.velZ -= nz * vn * 1.18; }
       if (minDist - pl.radius < nearestSurf) { nearestSurf = minDist - pl.radius; nearestDist = minDist; nearestName = pl.name; }
     }
   }

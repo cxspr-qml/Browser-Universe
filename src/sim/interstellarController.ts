@@ -24,6 +24,7 @@ export interface InterstellarSnapshot {
 }
 
 const DEFAULT_BH_RGB: readonly [number, number, number] = [1.0, 0.82, 0.48];
+const RIM_CRUISE_FADE_S = 2.5;
 const CRUISE_SKIP_MIN_BETA = 0.72;
 const MAX_FRAME_DT = 0.1;
 
@@ -51,6 +52,7 @@ export class InterstellarController {
   private skipCount = 0;
   private expandU = 1;
   private expandFrame = 0;
+  private expandStartRim = 0;
 
   private readonly receding: SystemPreview = makeEmptyPreview();
   private readonly approaching: SystemPreview = makeEmptyPreview();
@@ -69,6 +71,7 @@ export class InterstellarController {
     this.skipCount = 0;
     this.expandU = 1;
     this.expandFrame = 0;
+    this.expandStartRim = 0;
     fillPreviewFromSystem(this.receding, sys);
     copyPreview(this.approaching, this.receding);
     const s = this.snapshot;
@@ -125,12 +128,14 @@ export class InterstellarController {
       }
     } else if (this.phase === 'interstellar_cruise') {
       this.cruiseElapsed += safeDt;
+      const cruiseRim = 1 - smoothstep(0, RIM_CRUISE_FADE_S, this.cruiseElapsed);
       if (throttle <= ARRIVAL_THROTTLE_MAX) {
         // Trigger system swap on frame 0 while the incoming system is collapsed at pinpoint scale.
         this.phase = 'system_expand';
         this.expandU = 0; this.expandFrame = 0;
+        this.expandStartRim = cruiseRim;
         s.swapSystemNow = true;
-        s.expandU = 0; s.ePos = 0; s.eScale = 0; s.rimBlend = 1;
+        s.expandU = 0; s.ePos = 0; s.eScale = 0; s.rimBlend = cruiseRim;
       } else {
         if (throttle > ARRIVAL_THROTTLE_MAX && beta >= CRUISE_SKIP_MIN_BETA) {
           const interval = SKIP_INTERVAL_S * (0.99 / Math.max(0.5, beta));
@@ -142,7 +147,7 @@ export class InterstellarController {
             this.stepCoord(this.receding.gx, this.receding.gy, this.receding.gz, fwdX, fwdZ);
           }
         }
-        s.rimBlend = 1; s.ePos = 0; s.eScale = 0; s.expandU = 0;
+        s.rimBlend = cruiseRim; s.ePos = 0; s.eScale = 0; s.expandU = 0;
       }
     } else {
       // Stagger starfield and deep-sky landmark rebuilds across frames +1/+2 to avoid frame hitches.
@@ -154,9 +159,10 @@ export class InterstellarController {
       s.expandU = u;
       s.ePos = 1 - Math.pow(1 - u, 3);
       s.eScale = smoothstep(0.06, 0.78, u);
-      s.rimBlend = 1 - u;
+      s.rimBlend = this.expandStartRim * (1 - u);
       if (u >= 1 && this.expandFrame >= 2) {
         this.phase = 'in_system';
+        this.expandStartRim = 0;
         s.rimBlend = 0; s.expandU = 1; s.ePos = 1; s.eScale = 1;
       }
     }

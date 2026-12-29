@@ -1,41 +1,55 @@
 import * as THREE from 'three';
-import { buildObservationBridgeGeometry } from '../cockpit/cockpitGeometry';
-import { buildCanopyGlassGeometry, buildRearStickersGeometry } from '../cockpit/cockpitGlass';
-import { createRearStickersTexture } from '../cockpit/rearStickers';
+import {
+  resolveFlightButtonState,
+  type AetherHudState,
+  type AetherObservatoryHandle,
+  type FlightButtonState,
+} from '../cockpit/aether/aetherTypes';
+import { buildAetherObservatory } from '../cockpit/aether/buildAetherObservatory';
 import { MicroImpacts } from '../render/microImpacts';
 import { COCKPIT_FAR, COCKPIT_NEAR } from '../sim/constants';
+import { computeBodyScience, type BodyScienceTelemetry } from '../sim/eclipseMath';
+import { MAX_LEAD_PITCH_RAD, MAX_LEAD_YAW_RAD } from '../sim/flightMetrics';
+import { createGravityHudData, GravityWellTracker } from '../sim/gravityHudMath';
 import { stepSpring } from '../sim/math';
+import { createSpeedReadout, SpeedUnitFormatter } from '../sim/speedUnits';
 import type { ShipState, StarSystem, WarpSnapshot } from '../types/space';
-import { CockpitScreen } from './CockpitScreen';
 import {
-  createCanopyGlassMaterial,
-  createCockpitHullMaterial,
-  createCockpitScreenMaterial,
-  createFallbackCubeTexture,
-} from './shaders/cockpitShaders';
+  buildClassicBridge,
+  createLeftFlightBtnCache,
+  isClassicCockpitMode,
+  syncLeftFlightButton,
+  type ClassicBridgeHandles,
+  type CockpitScreenHandle,
+} from './cockpitMode';
+import type { CockpitCruiseOverlay } from './cockpitScreenDraw';
 
-interface SpringState {
-  value: number;
-  velocity: number;
-}
+interface SpringState { value: number; velocity: number; }
 
 export class CockpitRig {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
-  readonly screen: CockpitScreen;
+  readonly screen: CockpitScreenHandle;
+  readonly isClassic: boolean;
 
   private readonly root: THREE.Group;
-  private readonly hullGeometry: THREE.BufferGeometry;
-  private readonly hullMaterial: THREE.ShaderMaterial;
-  private readonly glassGeometry: THREE.BufferGeometry;
-  private readonly glassMaterial: THREE.ShaderMaterial;
-  private readonly stickersGeometry: THREE.BufferGeometry;
-  private readonly stickersMaterial: THREE.MeshBasicMaterial;
-  private readonly stickersTexture: THREE.CanvasTexture;
-  private readonly screenGeometry: THREE.BufferGeometry;
-  private readonly screenMaterial: THREE.ShaderMaterial;
+  private readonly classic: ClassicBridgeHandles | null;
+  private readonly aether: AetherObservatoryHandle | null;
   private readonly microImpacts: MicroImpacts;
-  private readonly fallbackEnvMap: THREE.CubeTexture | null;
+
+  private readonly gravTracker = new GravityWellTracker();
+  private readonly gravHudData = createGravityHudData();
+  private readonly speedFormatter = new SpeedUnitFormatter();
+  private readonly speedOut = createSpeedReadout();
+  private readonly leftBtnCache = createLeftFlightBtnCache();
+  private cachedScience: BodyScienceTelemetry = { teqK: 0, surfaceG: 0, vEscKmS: 0, spectralClass: '—' };
+  private btnState: FlightButtonState = resolveFlightButtonState(false, false, false, false, 0, 0);
+  private hudState: AetherHudState | null = null;
+  private activeCruise: CockpitCruiseOverlay | undefined = undefined;
+  private cachedSeed: number | null = null;
+  private cachedScienceSeed: number | null = null;
+  private cachedScienceName = '';
+  private lastBtnMask = -1;
 
   private readonly baseRootPos = new THREE.Vector3();
   private readonly impX: SpringState = { value: 0, velocity: 0 };
@@ -49,75 +63,60 @@ export class CockpitRig {
   private readonly tmpSkyInv = new THREE.Quaternion();
   private readonly tmpEnvQuat = new THREE.Quaternion();
   private readonly tmpEnvMat4 = new THREE.Matrix4();
+  private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private screenTime = 0;
+  private simTime = 0;
+  private lastHeadYawRad = 0;
   private disposed = false;
 
   constructor(aspect: number, envMap: THREE.CubeTexture | null = null) {
+    this.isClassic = isClassicCockpitMode();
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(56, aspect, COCKPIT_NEAR, COCKPIT_FAR);
     this.camera.position.set(0, 0, 0);
 
     this.root = new THREE.Group();
     this.scene.add(this.root);
-    this.screen = new CockpitScreen();
 
-    // Draw call 1: Watertight faceted titanium-carbon bridge hull & recessed flight deck
-    const bridge = buildObservationBridgeGeometry();
-    this.hullGeometry = bridge.geometry;
-    this.hullMaterial = createCockpitHullMaterial();
-    const hullMesh = new THREE.Mesh(this.hullGeometry, this.hullMaterial);
-    hullMesh.renderOrder = 0;
-    this.root.add(hullMesh);
+    if (this.isClassic) {
+      this.classic = buildClassicBridge(this.root, envMap);
+      this.aether = null;
+      this.screen = this.classic.screen;
+    } else {
+      this.classic = null;
+      this.aether = buildAetherObservatory();
+      this.root.add(this.aether.root);
+      this.screen = {
+        setAnisotropy: (n: number): void => { this.aether?.setAnisotropy(n); },
+        update: (state, system, warp, dt, force, cruise): void => {
+          this.activeCruise = cruise;
+          this.refreshAetherHud(state, system, warp, Math.min(Math.max(dt, 0), 0.05), Boolean(force));
+        },
+      };
+    }
 
-    // Draw call 2: Planar faceted canopy, skylight, shoulder facets, and 0.6x-calm rear glass
-    this.fallbackEnvMap = envMap ? null : createFallbackCubeTexture();
-    this.glassGeometry = buildCanopyGlassGeometry();
-    this.glassMaterial = createCanopyGlassMaterial(envMap ?? this.fallbackEnvMap);
-    if (!envMap) this.glassMaterial.uniforms.uHasEnv.value = 0.0;
-    const glassMesh = new THREE.Mesh(this.glassGeometry, this.glassMaterial);
-    glassMesh.renderOrder = 1;
-    this.root.add(glassMesh);
-
-    // Draw call 3: Planar 8°-canted rear bulkhead Earth stickers (16 mm inward of rear glass)
-    this.stickersTexture = createRearStickersTexture();
-    this.stickersGeometry = buildRearStickersGeometry();
-    this.stickersMaterial = new THREE.MeshBasicMaterial({
-      map: this.stickersTexture,
-      transparent: true,
-      depthWrite: false,
-      toneMapped: false,
-      side: THREE.FrontSide,
-    });
-    const stickersMesh = new THREE.Mesh(this.stickersGeometry, this.stickersMaterial);
-    stickersMesh.renderOrder = 2;
-    this.root.add(stickersMesh);
-
-    // Draw call 4: 512x256 CanvasTexture MFD screen seated flush in the sloped forward console
-    this.screenGeometry = new THREE.PlaneGeometry(0.84, 0.42);
-    this.screenMaterial = createCockpitScreenMaterial(this.screen.texture);
-    const screenMesh = new THREE.Mesh(this.screenGeometry, this.screenMaterial);
-    screenMesh.position.copy(bridge.consolePos);
-    screenMesh.rotation.x = bridge.consoleRotX;
-    screenMesh.renderOrder = 0;
-    this.root.add(screenMesh);
-
-    // Clip-space additive hypervelocity dust impact sparks (auto-visible above 0.60c).
     this.microImpacts = new MicroImpacts();
     this.scene.add(this.microImpacts.mesh);
-
     this.setAspect(aspect);
   }
 
+  prewarm(renderer: THREE.WebGLRenderer): void {
+    if (this.disposed) return;
+    renderer.compile(this.scene, this.camera);
+  }
+
   setEnvMap(envMap: THREE.CubeTexture): void {
-    this.glassMaterial.uniforms.uEnvMap.value = envMap;
-    this.glassMaterial.uniforms.uHasEnv.value = 1.0;
+    if (!this.classic) return;
+    this.classic.glassMaterial.uniforms.uEnvMap.value = envMap;
+    this.classic.glassMaterial.uniforms.uHasEnv.value = 1.0;
   }
 
   updateEnvRotation(skyQuat: THREE.Quaternion, shipQuat: THREE.Quaternion): void {
+    if (!this.classic) return;
     this.tmpSkyInv.copy(skyQuat).invert();
     this.tmpEnvQuat.copy(this.tmpSkyInv).multiply(shipQuat);
     this.tmpEnvMat4.makeRotationFromQuaternion(this.tmpEnvQuat);
-    (this.glassMaterial.uniforms.uEnvRot.value as THREE.Matrix3).setFromMatrix4(this.tmpEnvMat4);
+    (this.classic.glassMaterial.uniforms.uEnvRot.value as THREE.Matrix3).setFromMatrix4(this.tmpEnvMat4);
   }
 
   addImpactImpulse(strength = 1.0): void {
@@ -130,9 +129,7 @@ export class CockpitRig {
 
   private stepImpactSpring(spring: SpringState, stiffness: number, damping: number, dt: number, maxAmp: number): void {
     if (Math.abs(spring.value) < 1e-5 && Math.abs(spring.velocity) < 1e-5) {
-      spring.value = 0;
-      spring.velocity = 0;
-      return;
+      spring.value = 0; spring.velocity = 0; return;
     }
     stepSpring(spring.value, spring.velocity, 0, stiffness, damping, dt, this.impScratch);
     spring.value = Math.max(-maxAmp, Math.min(maxAmp, this.impScratch.value));
@@ -141,18 +138,83 @@ export class CockpitRig {
 
   setAspect(aspect: number): void {
     this.camera.aspect = aspect;
-    if (aspect < 0.75) {
-      this.camera.fov = 74;
-      this.baseRootPos.set(0, 0.04, -0.18);
-    } else if (aspect < 1.0) {
-      this.camera.fov = 66;
-      this.baseRootPos.set(0, 0.01, -0.08);
+    if (this.isClassic) {
+      if (aspect < 0.75) { this.camera.fov = 74; this.baseRootPos.set(0, 0.04, -0.18); }
+      else if (aspect < 1.0) { this.camera.fov = 66; this.baseRootPos.set(0, 0.01, -0.08); }
+      else { this.camera.fov = 56; this.baseRootPos.set(0, -0.02, -0.02); }
     } else {
-      this.camera.fov = 56;
-      this.baseRootPos.set(0, -0.02, -0.02);
+      // Lower Aether root slightly so >50% sky stays open above the curved HUD and clear of bottom controls.
+      if (aspect < 0.75) { this.camera.fov = 76; this.baseRootPos.set(0, -0.14, -0.12); }
+      else if (aspect < 1.0) { this.camera.fov = 66; this.baseRootPos.set(0, -0.15, -0.12); }
+      else { this.camera.fov = 58; this.baseRootPos.set(0, -0.16, -0.10); }
     }
     this.root.position.copy(this.baseRootPos);
     this.camera.updateProjectionMatrix();
+  }
+
+  private syncTelemetryAndButtons(state: ShipState, system: StarSystem, warp: WarpSnapshot, safeDt: number): void {
+    if (this.cachedSeed !== system.seed) {
+      this.cachedSeed = system.seed;
+      this.simTime = 0;
+      this.gravTracker.reset();
+      this.speedFormatter.reset();
+    } else if (warp.phase === 'idle') {
+      this.simTime += safeDt;
+    }
+
+    const showSpd = state.activeFrame.blend > 0.2 ? state.relSpeed : state.speed;
+    this.speedFormatter.format(Math.max(0, showSpd), this.screenTime * 1000, this.speedOut);
+
+    if (this.activeCruise?.phase === 'interstellar_cruise' || warp.phase !== 'idle') {
+      this.gravHudData.visible = false;
+      this.gravHudData.opacity = 0;
+    } else {
+      this.gravTracker.update(system, this.simTime, state, this.gravHudData);
+    }
+
+    const targetName = state.nearestName;
+    if (this.cachedScienceSeed !== system.seed || this.cachedScienceName !== targetName) {
+      this.cachedScienceSeed = system.seed;
+      this.cachedScienceName = targetName;
+      const star = system.stars.length > 0 ? system.stars[0] : null;
+      const body = system.planets.find((p) => p.name === targetName)
+        ?? system.stars.find((s) => s.name === targetName)
+        ?? (system.blackHole && system.blackHole.name === targetName ? system.blackHole : null);
+      this.cachedScience = computeBodyScience(body, star);
+    }
+
+    const warpActive = warp.phase !== 'idle';
+    const highGrav = state.gravG >= 1.5;
+    const moving = this.speedOut.beta > 0.01;
+    const mask = (state.engineOn ? 1 : 0) | (warpActive ? 2 : 0) | (state.surgeArmed ? 4 : 0)
+      | (state.horizonLocked ? 8 : 0) | (highGrav ? 16 : 0) | (moving ? 32 : 0);
+    if (mask !== this.lastBtnMask) {
+      this.lastBtnMask = mask;
+      this.btnState = resolveFlightButtonState(
+        state.engineOn, warpActive, state.surgeArmed, state.horizonLocked, state.gravG, this.speedOut.beta,
+      );
+    }
+    syncLeftFlightButton(this.btnState, this.leftBtnCache);
+  }
+
+  private refreshAetherHud(state: ShipState, system: StarSystem, warp: WarpSnapshot, safeDt: number, forceScreen: boolean): void {
+    if (!this.aether) return;
+    if (!this.hudState) {
+      this.hudState = {
+        state, system, warp, grav: this.gravHudData, speed: this.speedOut,
+        science: this.cachedScience, btnState: this.btnState, cruise: this.activeCruise,
+      };
+    } else {
+      this.hudState.state = state;
+      this.hudState.system = system;
+      this.hudState.warp = warp;
+      this.hudState.science = this.cachedScience;
+      this.hudState.btnState = this.btnState;
+      this.hudState.cruise = this.activeCruise;
+    }
+    const stickX = Math.max(-1, Math.min(1, state.leadYaw / -MAX_LEAD_YAW_RAD));
+    const stickY = Math.max(-1, Math.min(1, state.leadPitch / MAX_LEAD_PITCH_RAD));
+    this.aether.update(this.hudState, state.throttle, stickX, stickY, this.lastHeadYawRad, this.screenTime, safeDt, forceScreen);
   }
 
   update(
@@ -162,61 +224,54 @@ export class CockpitRig {
     lookQuat: THREE.Quaternion,
     dt: number,
     forceScreen = false,
-    onMicroImpact?: () => void
+    onMicroImpact?: () => void,
   ): void {
-    this.screenTime += dt;
-    this.screen.update(state, system, warp, dt, forceScreen);
-
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
+    this.screenTime += dt;
+    this.tmpEuler.setFromQuaternion(lookQuat, 'YXZ');
+    this.lastHeadYawRad = this.tmpEuler.y;
+
+    this.syncTelemetryAndButtons(state, system, warp, safeDt);
+
     this.stepImpactSpring(this.impX, 140, 14, safeDt, 0.03);
     this.stepImpactSpring(this.impY, 150, 14, safeDt, 0.035);
     this.stepImpactSpring(this.impRoll, 120, 12, safeDt, 0.055);
 
-    this.tmpShipQuatInv.set(state.quat.x, state.quat.y, state.quat.z, state.quat.w).invert();
-    this.tmpSun.set(state.starLightDirX, state.starLightDirY, state.starLightDirZ).normalize();
-    this.tmpSun.applyQuaternion(this.tmpShipQuatInv);
-
-    this.hullMaterial.uniforms.uSunDir.value.copy(this.tmpSun);
-    this.hullMaterial.uniforms.uLightColor.value.setRGB(state.starLightR, state.starLightG, state.starLightB);
-    this.hullMaterial.uniforms.uEngineGlow.value = state.throttleBlend;
-    this.hullMaterial.uniforms.uWarpPulse.value = warp.warpPulse;
-    this.hullMaterial.uniforms.uHeatGlow.value = state.starHeat;
-
-    this.glassMaterial.uniforms.uEngineGlow.value = state.throttleBlend;
-    this.glassMaterial.uniforms.uWarpPulse.value = warp.warpPulse;
-
-    this.screenMaterial.uniforms.uTime.value = this.screenTime;
-    this.screenMaterial.uniforms.uWarpPulse.value = warp.warpPulse;
+    if (this.classic) {
+      this.classic.screen.update(state, system, warp, dt, forceScreen);
+      this.tmpShipQuatInv.set(state.quat.x, state.quat.y, state.quat.z, state.quat.w).invert();
+      this.tmpSun.set(state.starLightDirX, state.starLightDirY, state.starLightDirZ).normalize();
+      this.tmpSun.applyQuaternion(this.tmpShipQuatInv);
+      this.classic.hullMaterial.uniforms.uSunDir.value.copy(this.tmpSun);
+      this.classic.hullMaterial.uniforms.uLightColor.value.setRGB(state.starLightR, state.starLightG, state.starLightB);
+      this.classic.hullMaterial.uniforms.uEngineGlow.value = state.throttleBlend;
+      this.classic.hullMaterial.uniforms.uWarpPulse.value = warp.warpPulse;
+      this.classic.hullMaterial.uniforms.uHeatGlow.value = state.starHeat;
+      this.classic.glassMaterial.uniforms.uEngineGlow.value = state.throttleBlend;
+      this.classic.glassMaterial.uniforms.uWarpPulse.value = warp.warpPulse;
+      this.classic.screenMaterial.uniforms.uTime.value = this.screenTime;
+      this.classic.screenMaterial.uniforms.uWarpPulse.value = warp.warpPulse;
+    } else {
+      this.refreshAetherHud(state, system, warp, safeDt, forceScreen);
+    }
 
     this.microImpacts.update(safeDt, warp.phase === 'idle' ? state.beta : 0, this.camera.aspect, onMicroImpact, this.screenTime % 60.0);
 
     this.camera.quaternion.copy(lookQuat);
-    this.root.position.set(
-      this.baseRootPos.x + this.impX.value,
-      this.baseRootPos.y + this.impY.value,
-      this.baseRootPos.z
-    );
+    this.root.position.set(this.baseRootPos.x + this.impX.value, this.baseRootPos.y + this.impY.value, this.baseRootPos.z);
     this.root.rotation.set(
       -state.leadPitch * 0.45 + this.impY.value * 0.65,
       -state.leadYaw * 0.45,
-      state.bankAngle * 0.18 + this.impRoll.value
+      state.bankAngle * 0.18 + this.impRoll.value,
     );
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.screen.dispose();
     this.microImpacts.dispose();
-    this.hullGeometry.dispose();
-    this.hullMaterial.dispose();
-    this.glassGeometry.dispose();
-    this.glassMaterial.dispose();
-    this.stickersGeometry.dispose();
-    this.stickersMaterial.dispose();
-    this.stickersTexture.dispose();
-    this.screenGeometry.dispose();
-    this.screenMaterial.dispose();
-    if (this.fallbackEnvMap) this.fallbackEnvMap.dispose();
+    if (this.classic) this.classic.dispose();
+    if (this.aether) this.aether.dispose();
+    this.leftBtnCache.el = null;
   }
 }

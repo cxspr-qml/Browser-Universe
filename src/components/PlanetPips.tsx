@@ -37,9 +37,10 @@ const PILL_TAG_CLS = `${BASE_TAG_CLS} ${PILL_CLS}`;
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
 function resolveDefaultConsoleRect(vw: number, vh: number, out: ConsoleRect): void {
-  if (vw < 640) { out.x = vw * 0.08; out.y = vh * 0.56; out.w = vw * 0.84; out.h = vh * 0.22; }
-  else if (vw < vh) { out.x = vw * 0.17; out.y = vh * 0.58; out.w = vw * 0.66; out.h = vh * 0.24; }
-  else { out.x = vw * 0.30; out.y = vh * 0.62; out.w = vw * 0.40; out.h = vh * 0.30; }
+  // Match Aether's curved diegetic HUD projection (y ~0.38..0.63 across mobile/desktop FOVs).
+  if (vw < 640) { out.x = vw * 0.04; out.y = vh * 0.37; out.w = vw * 0.92; out.h = vh * 0.29; }
+  else if (vw < vh) { out.x = vw * 0.12; out.y = vh * 0.38; out.w = vw * 0.76; out.h = vh * 0.28; }
+  else { out.x = vw * 0.32; out.y = vh * 0.37; out.w = vw * 0.36; out.h = vh * 0.29; }
 }
 
 export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(

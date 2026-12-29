@@ -22,13 +22,29 @@ function safeRelease(el: HTMLElement, id: number): void {
   } catch { /* already released */ }
 }
 
+type LeftFlightKind = 'WARP' | 'SURGE' | 'ESCAPE';
+
+const LEFT_BTN_CLS: Record<LeftFlightKind, string> = {
+  WARP: 'border-[#7cc4ff]/80 bg-gradient-to-b from-[#35a6ff] via-[#1a90ff] to-[#06338c] text-[#eaf6ff] shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_3px_0_rgba(4,24,68,0.95),0_0_14px_rgba(26,144,255,0.38)] focus-visible:outline-[#7cc4ff]',
+  SURGE: 'animate-[pulse_0.3125s_ease-in-out_infinite] border-[#ffaa22] bg-gradient-to-b from-[#3bf0ff] via-[#00e5ff] to-[#005f73] text-[#031b24] ring-2 ring-[#ffaa22]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_3px_0_rgba(0,48,60,0.95),0_0_20px_rgba(0,229,255,0.65)] focus-visible:outline-[#00e5ff]',
+  ESCAPE: 'animate-[pulse_0.2s_ease-in-out_infinite] border-[#38f2ff] bg-gradient-to-b from-[#ffd166] via-[#ffb020] to-[#8c2d00] text-[#1c0a00] ring-2 ring-[#38f2ff]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_3px_0_rgba(70,20,0,0.95),0_0_22px_rgba(255,176,32,0.78)] focus-visible:outline-[#ffb020]',
+};
+const WARP_ACTIVE_CLS =
+  'border-[#b5e2ff] bg-gradient-to-b from-[#7cd0ff] via-[#4cb8ff] to-[#0b4bb8] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_3px_0_rgba(6,51,140,0.95),0_0_22px_rgba(76,184,255,0.75)] focus-visible:outline-[#b5e2ff]';
+const LEFT_ARIA: Record<LeftFlightKind, string> = {
+  WARP: 'Warp Drive',
+  SURGE: 'Escape Surge',
+  ESCAPE: 'Horizon Escape',
+};
+const OBSERVED_ATTRS = ['data-left-kind', 'data-surge-armed', 'data-horizon-lock', 'data-warp-active'];
+
 export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnlock, leverRef }: MinimalControlsProps) {
   const [engineOn, setEngineOn] = useState(false);
   const [localPips, setLocalPips] = useState(true);
-  const [engineSurgeArmed, setEngineSurgeArmed] = useState(false);
-  const [horizonLocked, setHorizonLocked] = useState(false);
+  const [leftKind, setLeftKind] = useState<LeftFlightKind>('WARP');
+  const [warpActive, setWarpActive] = useState(false);
   const inputRef = useRef<InputController | null>(input);
-  const surgeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const leftBtnRef = useRef<HTMLButtonElement | null>(null);
   const stickBaseRef = useRef<HTMLDivElement | null>(null);
   const stickKnobRef = useRef<HTMLDivElement | null>(null);
   const stickPid = useRef<number | null>(null);
@@ -43,22 +59,34 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
   }, [input]);
 
   useEffect(() => {
-    const el = surgeBtnRef.current;
+    const el = leftBtnRef.current;
     if (!el) return;
-    // Seed defaults only when absent so engineHelpers.syncSurgeAttributes exclusively owns both attributes.
+    // Seed defaults only when absent so CockpitRig exclusively owns these DOM attributes.
+    if (!el.hasAttribute('data-left-kind')) el.setAttribute('data-left-kind', 'WARP');
     if (!el.hasAttribute('data-surge-armed')) el.setAttribute('data-surge-armed', 'false');
     if (!el.hasAttribute('data-horizon-lock')) el.setAttribute('data-horizon-lock', 'false');
+    if (!el.hasAttribute('data-warp-active')) el.setAttribute('data-warp-active', 'false');
     const sync = () => {
-      setEngineSurgeArmed(el.getAttribute('data-surge-armed') === 'true');
-      setHorizonLocked(el.getAttribute('data-horizon-lock') === 'true');
+      const raw = el.getAttribute('data-left-kind');
+      const locked = el.getAttribute('data-horizon-lock') === 'true';
+      const nextKind: LeftFlightKind = locked ? 'ESCAPE' : raw === 'ESCAPE' || raw === 'SURGE' ? raw : 'WARP';
+      setLeftKind(nextKind);
+      setWarpActive(el.getAttribute('data-warp-active') === 'true');
     };
     sync();
     const observer = new MutationObserver(sync);
-    observer.observe(el, { attributes: true, attributeFilter: ['data-surge-armed', 'data-horizon-lock'] });
+    observer.observe(el, { attributes: true, attributeFilter: OBSERVED_ATTRS });
     return () => observer.disconnect();
   }, []);
 
   const effectivePips = pipsEnabled ?? localPips;
+  const triggerLeftAction = () => {
+    const el = leftBtnRef.current;
+    const raw = el?.getAttribute('data-left-kind');
+    const locked = el?.getAttribute('data-horizon-lock') === 'true';
+    if (locked || raw === 'ESCAPE' || raw === 'SURGE') inputRef.current?.requestSurge();
+    else inputRef.current?.requestWarp();
+  };
 
   const btnDown = (fn: () => void) => (e: ReactPointerEvent<HTMLButtonElement>) => {
     e.preventDefault(); e.stopPropagation(); onAudioUnlock?.();
@@ -109,6 +137,7 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
   };
 
   const togglePips = () => { if (onTogglePips) onTogglePips(); else inputRef.current?.togglePips(); };
+  const leftBtnClass = leftKind === 'WARP' && warpActive ? WARP_ACTIVE_CLS : LEFT_BTN_CLS[leftKind];
 
   return (
     <div
@@ -119,31 +148,22 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
         paddingBottom: 'max(6px, env(safe-area-inset-bottom))',
       }}
     >
-      <div className="pointer-events-none flex flex-col items-start gap-1.5">
-        <button
-          ref={surgeBtnRef} type="button" data-surge-control="true"
-          aria-label={horizonLocked ? 'Escape Surge — Horizon Lock' : 'Escape Surge'}
-          aria-disabled={!engineSurgeArmed && !horizonLocked}
-          onPointerDown={btnDown(() => inputRef.current?.requestSurge())}
-          onPointerUp={btnEnd} onPointerCancel={btnEnd} onLostPointerCapture={btnEnd}
-          onClick={(e) => { if (e.detail === 0) inputRef.current?.requestSurge(); }}
-          className="pointer-events-auto flex h-7 w-[78px] touch-none select-none items-center justify-center rounded-sm border border-slate-600/70 bg-slate-950/78 font-mono text-[8.5px] font-bold tracking-[0.14em] text-slate-500 opacity-70 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 data-[surge-armed=true]:border-amber-300 data-[surge-armed=true]:bg-amber-500/30 data-[surge-armed=true]:text-amber-100 data-[surge-armed=true]:opacity-100 data-[surge-armed=true]:shadow-[0_0_16px_rgba(245,158,11,0.55)] data-[horizon-lock=true]:animate-pulse data-[horizon-lock=true]:border-rose-400 data-[horizon-lock=true]:bg-rose-600/45 data-[horizon-lock=true]:text-rose-50 data-[horizon-lock=true]:opacity-100 data-[horizon-lock=true]:ring-2 data-[horizon-lock=true]:ring-rose-400/75 data-[horizon-lock=true]:shadow-[0_0_20px_rgba(244,63,94,0.75)] min-[420px]:w-[90px] min-[420px]:text-[9px] min-[420px]:tracking-[0.16em] sm:w-[102px]"
-        >
-          {horizonLocked ? 'LOCK' : 'SURGE'}
-        </button>
+      <div className="pointer-events-none flex flex-col items-start">
         <ThrustLever ref={leverRef} input={input} onAudioUnlock={onAudioUnlock} />
       </div>
 
       <div className="pointer-events-none flex flex-col items-center rounded-t-md border border-b-0 border-slate-500/45 bg-gradient-to-b from-slate-800/82 to-slate-950/92 px-1.5 pb-1 pt-1.5 shadow-[0_-4px_20px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.14)] min-[420px]:px-2 sm:px-2.5 sm:pb-1 sm:pt-1">
         <div className="flex items-start gap-1 min-[420px]:gap-2">
           <button
-            type="button" aria-label="Warp Drive"
-            onPointerDown={btnDown(() => inputRef.current?.requestWarp())}
+            ref={leftBtnRef} type="button"
+            data-left-flight-btn="true" data-surge-control="true"
+            aria-label={LEFT_ARIA[leftKind]}
+            onPointerDown={btnDown(triggerLeftAction)}
             onPointerUp={btnEnd} onPointerCancel={btnEnd} onLostPointerCapture={btnEnd}
-            onClick={(e) => { if (e.detail === 0) inputRef.current?.requestWarp(); }}
-            className="pointer-events-auto flex h-10 w-[54px] touch-none select-none items-center justify-center rounded-[5px] border border-red-300/70 bg-gradient-to-b from-red-500/90 via-red-600/90 to-red-900/95 font-mono text-[9px] font-bold tracking-[0.10em] text-red-50 shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_3px_0_rgba(69,10,10,0.95),0_0_14px_rgba(239,68,68,0.28)] active:translate-y-[1px] active:shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_1px_0_rgba(69,10,10,0.95)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-300 min-[420px]:w-[66px] min-[420px]:text-[10px] min-[420px]:tracking-[0.14em] sm:h-7 sm:w-[74px] sm:text-[10px]"
+            onClick={(e) => { if (e.detail === 0) triggerLeftAction(); }}
+            className={`pointer-events-auto flex h-10 w-[58px] touch-none select-none items-center justify-center rounded-[5px] border font-mono text-[9px] font-bold tracking-[0.06em] active:translate-y-[1px] focus-visible:outline-2 focus-visible:outline-offset-2 min-[420px]:w-[68px] min-[420px]:text-[10px] min-[420px]:tracking-[0.12em] sm:h-7 sm:w-[78px] sm:text-[10px] ${leftBtnClass}`}
           >
-            WARP
+            <span className="whitespace-nowrap">{leftKind}</span>
           </button>
           <div className="flex flex-col items-center gap-1 sm:gap-[3px]">
             <button
@@ -151,15 +171,15 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
               onPointerDown={btnDown(() => inputRef.current?.toggleEngine())}
               onPointerUp={btnEnd} onPointerCancel={btnEnd} onLostPointerCapture={btnEnd}
               onClick={(e) => { if (e.detail === 0) inputRef.current?.toggleEngine(); }}
-              className={`pointer-events-auto flex h-10 w-[64px] touch-none select-none items-center justify-center rounded-[5px] border font-mono text-[8.5px] font-bold leading-tight tracking-[0.04em] active:translate-y-[1px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 min-[420px]:w-[72px] min-[420px]:text-[9.5px] min-[420px]:tracking-[0.08em] sm:h-7 sm:w-[86px] sm:text-[9.5px] ${
+              className={`pointer-events-auto flex h-10 w-[58px] touch-none select-none items-center justify-center rounded-[5px] border font-mono text-[9px] font-bold leading-tight tracking-[0.08em] active:translate-y-[1px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6b74] min-[420px]:w-[68px] min-[420px]:text-[10px] min-[420px]:tracking-[0.12em] sm:h-7 sm:w-[78px] sm:text-[10px] ${
                 engineOn
-                  ? 'border-amber-200/90 bg-gradient-to-b from-amber-300 via-amber-500 to-amber-700 text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_3px_0_rgba(120,53,15,0.95),0_0_18px_rgba(245,158,11,0.52)]'
-                  : 'border-amber-500/45 bg-gradient-to-b from-amber-950/85 to-slate-950/95 text-amber-200/80 shadow-[inset_0_1px_0_rgba(251,191,36,0.18),0_3px_0_rgba(15,23,42,0.95)]'
+                  ? 'border-[#ff9aa1]/95 bg-gradient-to-b from-[#ff5a64] via-[#ff2230] to-[#9b0812] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_3px_0_rgba(88,4,10,0.95),0_0_20px_rgba(255,34,48,0.68)]'
+                  : 'border-[#b02832]/55 bg-gradient-to-b from-[#780610] to-[#320308] text-[#ffb8be]/80 shadow-[inset_0_1px_0_rgba(255,120,130,0.18),0_3px_0_rgba(20,4,8,0.95)]'
               }`}
             >
-              <span className="whitespace-nowrap">{engineOn ? 'ENGINE ON' : 'ENGINE'}</span>
+              <span className="whitespace-nowrap">START</span>
             </button>
-            {/* Reserved blank socket slot directly beneath ENGINE ON for the future physical ignition key. */}
+            {/* Reserved blank socket slot directly beneath START for the future physical ignition key. */}
             <div aria-hidden="true" className="flex h-3.5 w-9 items-center justify-center rounded-sm border border-slate-600/55 bg-[#070b12] shadow-[inset_0_1px_3px_rgba(0,0,0,0.9)] sm:h-2.5 sm:w-8">
               <span className="h-1.5 w-1.5 rounded-full border border-slate-500/50 bg-slate-900" />
             </div>

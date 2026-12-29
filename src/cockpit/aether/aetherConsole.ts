@@ -47,8 +47,8 @@ function drawLampCell(g: CanvasRenderingContext2D, ox: number, oy: number, label
   for (let i = 0; i <= 256; i += 16) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); }
   g.strokeStyle = 'rgba(255,255,255,0.16)'; g.lineWidth = 1;
   for (let i = 8; i <= 256; i += 16) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); }
-  g.strokeStyle = 'rgba(255,255,255,0.92)'; g.lineWidth = 7; g.beginPath(); g.arc(128, 128, 96, 0, Math.PI * 2); g.stroke();
-  g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 3.5; g.beginPath(); g.arc(128, 128, 87, 0, Math.PI * 2); g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,0.92)'; g.lineWidth = 7; g.beginPath(); g.roundRect(24, 24, 208, 208, 56); g.stroke();
+  g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 3.5; g.beginPath(); g.roundRect(33, 33, 190, 190, 48); g.stroke();
   g.font = 'bold 42px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.shadowColor = 'rgba(0,0,0,0.85)'; g.shadowBlur = 8; g.fillStyle = '#ffffff'; g.fillText(label, 128, 129); g.restore();
 }
@@ -67,7 +67,7 @@ function buildWingShape(): THREE.Shape {
   const s = new THREE.Shape();
   s.moveTo(-0.39, 0.44); s.lineTo(0.39, 0.44); s.quadraticCurveTo(0.45, 0.44, 0.45, 0.36); s.lineTo(0.46, 0.1); s.lineTo(0.72, 0.1);
   s.quadraticCurveTo(0.8, 0.1, 0.8, 0.02); s.lineTo(0.8, -0.25); s.quadraticCurveTo(0.8, -0.32, 0.72, -0.32); s.lineTo(0.44, -0.32);
-  s.bezierCurveTo(0.26, -0.32, 0.28, -0.43, 0.13, -0.43); s.lineTo(-0.13, -0.43); s.bezierCurveTo(-0.28, -0.43, -0.26, -0.32, -0.44, -0.32);
+  s.bezierCurveTo(0.28, -0.32, 0.28, -0.43, 0.165, -0.43); s.lineTo(-0.165, -0.43); s.bezierCurveTo(-0.28, -0.43, -0.28, -0.32, -0.44, -0.32);
   s.lineTo(-0.72, -0.32); s.quadraticCurveTo(-0.8, -0.32, -0.8, -0.25); s.lineTo(-0.8, 0.02); s.quadraticCurveTo(-0.8, 0.1, -0.72, 0.1);
   s.lineTo(-0.46, 0.1); s.lineTo(-0.45, 0.36); s.quadraticCurveTo(-0.45, 0.44, -0.39, 0.44); return s;
 }
@@ -94,9 +94,29 @@ function buildCurvedScalePlates(): THREE.BufferGeometry {
 }
 function buildCurvedHudGeo(): THREE.BufferGeometry {
   // Exact 2:1 aspect ratio matching 1024x512 canvas texture (zero vertical stretch).
-  const hudW = 1.04, hudH = 0.52, hudR = 2.4, geo = new THREE.PlaneGeometry(hudW, hudH, 12, 1), pos = geo.getAttribute('position');
+  const hudW = 1.04, hudH = 0.52, hudR = 1.4, geo = new THREE.PlaneGeometry(hudW, hudH, 12, 1), pos = geo.getAttribute('position');
   for (let i = 0; i < pos.count; i++) { const a = pos.getX(i) / hudR; pos.setX(i, Math.sin(a) * hudR); pos.setZ(i, (1 - Math.cos(a)) * hudR); }
   geo.computeVertexNormals(); return geo;
+}
+function squirclePath<T extends THREE.Path>(h: number, r: number, PathCtor: new () => T): T {
+  const p = new PathCtor(), i = h - r;
+  p.moveTo(-i, -h); p.lineTo(i, -h); p.quadraticCurveTo(h, -h, h, -i);
+  p.lineTo(h, i); p.quadraticCurveTo(h, h, i, h);
+  p.lineTo(-i, h); p.quadraticCurveTo(-h, h, -h, i);
+  p.lineTo(-h, -i); p.quadraticCurveTo(-h, -h, -i, -h);
+  return p;
+}
+function makeSquircleRing(oH: number, oR: number, iH: number, iR: number, depth: number, bevel: boolean): THREE.BufferGeometry {
+  const s = squirclePath(oH, oR, THREE.Shape); s.holes.push(squirclePath(iH, iR, THREE.Path));
+  return new THREE.ExtrudeGeometry(s, bevel
+    ? { depth, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.002, bevelSegments: 2, curveSegments: 10 }
+    : { depth, bevelEnabled: false, curveSegments: 10 });
+}
+function makeButtonCapGeo(): THREE.BufferGeometry {
+  const h = 0.049, g = new THREE.ShapeGeometry(squirclePath(h, 0.016, THREE.Shape), 10);
+  const pos = g.getAttribute('position'), uv = g.getAttribute('uv');
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + h) / (h * 2), (pos.getY(i) + h) / (h * 2));
+  uv.needsUpdate = true; return g;
 }
 function prepKindGeo(geo: THREE.BufferGeometry, kind: number, mat?: THREE.Matrix4): THREE.BufferGeometry {
   const g = geo.index ? geo.toNonIndexed() : geo; if (g !== geo) geo.dispose(); if (mat) g.applyMatrix4(mat);
@@ -114,8 +134,8 @@ function buildStaticConsole(ub: UberBatchBuilder, conMat?: THREE.Matrix4): void 
   put(new THREE.ExtrudeGeometry(buildWingShape(), { depth: 0.06, bevelSize: 0.016, bevelThickness: 0.016, bevelSegments: 3, curveSegments: 20 }), 0xc8ced8, 0.92, 0.22, MAT_MODE_LINEAR, 0, 0, -0.08);
   put(new THREE.BoxGeometry(0.32, 0.37, 0.012), 0x8d939f, 1.0, 0.34, MAT_MODE_LINEAR, -0.6, -0.11, 0);
   put(new THREE.BoxGeometry(0.32, 0.37, 0.012), 0x8d939f, 1.0, 0.34, MAT_MODE_LINEAR, 0.6, -0.11, 0);
-  put(new THREE.BoxGeometry(0.022, 0.145, 0.016), 0xd4dae4, 0.95, 0.20, MAT_MODE_LINEAR, -0.28, 0.024, 0.018, -0.20);
-  put(new THREE.BoxGeometry(0.022, 0.145, 0.016), 0xd4dae4, 0.95, 0.20, MAT_MODE_LINEAR, 0.28, 0.024, 0.018, -0.20);
+  put(new THREE.BoxGeometry(0.022, 0.085, 0.016), 0xd4dae4, 0.95, 0.20, MAT_MODE_LINEAR, -0.28, -0.095, 0.016, -0.14);
+  put(new THREE.BoxGeometry(0.022, 0.085, 0.016), 0xd4dae4, 0.95, 0.20, MAT_MODE_LINEAR, 0.28, -0.095, 0.016, -0.14);
   put(new THREE.BoxGeometry(0.296, 0.336, 0.012), 0x090b0f, 0.15, 0.92, MAT_MODE_ISO, -0.61, -0.10, 0.020);
   put(makeQuadRib(0.088), 0x3e4652, 0.84, 0.34, MAT_MODE_LINEAR, -0.714, -0.10, 0.014);
   put(makeQuadRib(0.052), 0x3e4652, 0.84, 0.34, MAT_MODE_LINEAR, -0.610, -0.10, 0.014);
@@ -125,10 +145,7 @@ function buildStaticConsole(ub: UberBatchBuilder, conMat?: THREE.Matrix4): void 
   const jb = new THREE.LatheGeometry([[0.132, 0], [0.130, 0.009], [0.118, 0.014], [0.104, 0.014], [0.098, 0.007], [0.084, 0.007], [0.078, 0.002], [0, 0.002]].map(([r, y]) => new THREE.Vector2(r, y)), 32);
   jb.rotateX(HALF_PI); put(jb, 0x1b2028, 0.86, 0.30, MAT_MODE_RADIAL, 0.61, -0.11, 0.014);
   for (const [r, tb, z] of [[0.123, 0.0032, 0.0265], [0.101, 0.0024, 0.028], [0.081, 0.0022, 0.0212]]) put(new THREE.TorusGeometry(r, tb, 8, 36), 0xd4dae4, 0.95, 0.20, MAT_MODE_RADIAL, 0.61, -0.11, z);
-  for (const px of [-0.105, 0.105]) {
-    const bz = new THREE.LatheGeometry([[0.074, 0], [0.072, 0.020], [0.066, 0.029], [0.058, 0.029], [0.053, 0.016], [0.051, 0.004], [0, 0.004]].map(([r, y]) => new THREE.Vector2(r, y)), 32);
-    bz.rotateX(HALF_PI); put(bz, 0x1a202a, 0.85, 0.24, MAT_MODE_RADIAL, px, -0.225, 0.014);
-  }
+  for (const px of [-0.105, 0.105]) put(makeSquircleRing(0.066, 0.022, 0.052, 0.017, 0.022, true), 0x1a202a, 0.85, 0.24, MAT_MODE_RADIAL, px, -0.305, 0.012);
   put(new THREE.TorusGeometry(0.026, 0.005, 8, 24), 0xc8ced8, 0.94, 0.22, MAT_MODE_RADIAL, 0, -0.455, -0.01);
   put(new THREE.BoxGeometry(0.006, 0.05, 0.006), 0xc8ced8, 0.94, 0.22, MAT_MODE_LINEAR, 0, -0.5, -0.01);
   put(new THREE.BoxGeometry(0.034, 0.095, 0.022), 0xf0a030, 0.1, 0.3, MAT_MODE_EMISSIVE, 0, -0.572, -0.01);
@@ -176,18 +193,18 @@ export function buildAetherConsole(
   const scaleMesh = new THREE.Mesh(scaleGeo, scaleMat); scaleMesh.name = 'Aether_Console_Scale'; scaleMesh.position.set(-0.61, -0.10, 0.014); con.add(scaleMesh); disposables.push(scaleGeo, scaleMat);
 
   const hudCanvas = new AetherHudCanvas(), hudPivot = new THREE.Group(); hudPivot.name = 'Cockpit_HUD';
-  // Effective screen tilt matches Pass 11 flush docking on the console crown.
-  hudPivot.position.set(0, 0.340, 0.096); hudPivot.rotation.x = 0.24; con.add(hudPivot);
+  // Dropped and deepened HUD sits +22 mm clear of the silver console front with zero Z-fighting.
+  hudPivot.position.set(0, 0.135, 0.064); hudPivot.rotation.x = 0.18; con.add(hudPivot);
   const hudGeo = buildCurvedHudGeo(), hudMat = new THREE.MeshBasicMaterial({ map: hudCanvas.texture, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
   const hudMesh = new THREE.Mesh(hudGeo, hudMat); hudMesh.name = 'Aether_Hud_Screen'; hudPivot.add(hudMesh); disposables.push(hudGeo, hudMat);
 
   // Unified opaque lamp assembly (left/right caps, collars, and moving throttle indicator strip) in 1 draw call.
   const lampAtlas = makeLampAtlas(); disposables.push(lampAtlas);
   const lampParts = [
-    prepKindGeo(new THREE.CircleGeometry(0.048, 32), 0, new THREE.Matrix4().makeTranslation(-0.105, -0.225, 0.033)),
-    prepKindGeo(new THREE.CircleGeometry(0.048, 32), 1, new THREE.Matrix4().makeTranslation(0.105, -0.225, 0.033)),
-    prepKindGeo(new THREE.TorusGeometry(0.051, 0.0044, 8, 32), 2, new THREE.Matrix4().makeTranslation(-0.105, -0.225, 0.029)),
-    prepKindGeo(new THREE.TorusGeometry(0.051, 0.0044, 8, 32), 3, new THREE.Matrix4().makeTranslation(0.105, -0.225, 0.029)),
+    prepKindGeo(makeButtonCapGeo(), 0, new THREE.Matrix4().makeTranslation(-0.105, -0.305, 0.033)),
+    prepKindGeo(makeButtonCapGeo(), 1, new THREE.Matrix4().makeTranslation(0.105, -0.305, 0.033)),
+    prepKindGeo(makeSquircleRing(0.053, 0.018, 0.047, 0.015, 0.004, false), 2, new THREE.Matrix4().makeTranslation(-0.105, -0.305, 0.029)),
+    prepKindGeo(makeSquircleRing(0.053, 0.018, 0.047, 0.015, 0.004, false), 3, new THREE.Matrix4().makeTranslation(0.105, -0.305, 0.029)),
     prepKindGeo(new THREE.BoxGeometry(0.165, 0.006, 0.003), 4, new THREE.Matrix4().makeTranslation(-0.61, -0.236, 0.214)),
   ];
   const lampGeo = mergeGeometries(lampParts, false); lampParts.forEach((g) => g.dispose());
@@ -205,8 +222,8 @@ export function buildAetherConsole(
   const cm = con.matrix;
   const glowParts: THREE.BufferGeometry[] = [
     prepKindGeo(new THREE.PlaneGeometry(1.75, 1.05), 0, new THREE.Matrix4().makeTranslation(0, 0, -0.14).premultiply(cm)),
-    prepKindGeo(new THREE.PlaneGeometry(0.175, 0.175), 1, new THREE.Matrix4().makeTranslation(-0.105, -0.225, 0.030).premultiply(cm)),
-    prepKindGeo(new THREE.PlaneGeometry(0.175, 0.175), 2, new THREE.Matrix4().makeTranslation(0.105, -0.225, 0.030).premultiply(cm)),
+    prepKindGeo(new THREE.PlaneGeometry(0.175, 0.175), 1, new THREE.Matrix4().makeTranslation(-0.105, -0.305, 0.030).premultiply(cm)),
+    prepKindGeo(new THREE.PlaneGeometry(0.175, 0.175), 2, new THREE.Matrix4().makeTranslation(0.105, -0.305, 0.030).premultiply(cm)),
     prepKindGeo(new THREE.RingGeometry(0.048, 0.076, 32), 3, new THREE.Matrix4().makeTranslation(0.61, -0.11, 0.0185).premultiply(cm)),
   ];
   if (extraGlows) for (let i = 0; i < extraGlows.length; i++) glowParts.push(prepKindGeo(extraGlows[i].geo, extraGlows[i].kind));

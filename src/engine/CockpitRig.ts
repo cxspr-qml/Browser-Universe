@@ -146,10 +146,10 @@ export class CockpitRig {
       else if (aspect < 1.0) { this.camera.fov = 66; this.baseRootPos.set(0, 0.01, -0.08); }
       else { this.camera.fov = 56; this.baseRootPos.set(0, -0.02, -0.02); }
     } else {
-      // Lower Aether root slightly so >50% sky stays open above the curved HUD and clear of bottom controls.
-      if (aspect < 0.75) { this.camera.fov = 76; this.baseRootPos.set(0, -0.14, -0.12); }
-      else if (aspect < 1.0) { this.camera.fov = 66; this.baseRootPos.set(0, -0.15, -0.12); }
-      else { this.camera.fov = 58; this.baseRootPos.set(0, -0.16, -0.10); }
+      // Lower and recess Aether root for sky-first framing above the curved HUD and clear of bottom controls.
+      if (aspect < 0.75) { this.camera.fov = 76; this.baseRootPos.set(0, -0.33, -0.20); }
+      else if (aspect < 1.0) { this.camera.fov = 66; this.baseRootPos.set(0, -0.30, -0.32); }
+      else { this.camera.fov = 58; this.baseRootPos.set(0, -0.25, -0.48); }
     }
     this.root.position.copy(this.baseRootPos);
     this.camera.updateProjectionMatrix();

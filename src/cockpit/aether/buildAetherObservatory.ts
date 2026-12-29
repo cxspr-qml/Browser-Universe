@@ -34,7 +34,7 @@ export function setAetherEnvFx(
  *   2. Aether_Glass_In        (BackSide shell)
  *   3. Aether_Glass_Out       (FrontSide shell)
  *   4. Aether_Console_Scale   (curved throttle scale plates)
- *   5. Aether_Hud_Screen      (curved 512x256 mobile / 1024x512 desktop HUD)
+ *   5. Aether_Hud_Screen      (curved 1024x512 unified HUD with mipmaps + anisotropy)
  *   6. Aether_Lamp_Assembly   (2x2 lamp atlas: left/right caps, collars, moving indStrip)
  *   7. Aether_Throttle_Handle (dynamic Y)
  *   8. Aether_Flight_Stick    (dynamic XY)
@@ -153,7 +153,9 @@ export function buildAetherObservatory(): AetherObservatoryFullHandle {
 
     setAnisotropy(n: number): void {
       if (disposed) return;
-      consoleHandle.setAnisotropy(n);
+      const next = Math.max(1, Math.min(4, Math.floor(n || 1)));
+      if (atlasTex.anisotropy !== next) { atlasTex.anisotropy = next; atlasTex.needsUpdate = true; }
+      consoleHandle.setAnisotropy(next);
     },
 
     dispose(): void {

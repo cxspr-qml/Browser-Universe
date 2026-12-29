@@ -40,7 +40,7 @@ void main() {
 }`;
 
 function drawLampCell(g: CanvasRenderingContext2D, ox: number, oy: number, label: string, coreCol: string, edgeCol: string): void {
-  g.save(); g.translate(ox, oy);
+  g.save(); g.translate(ox, oy); g.scale(2, 2);
   const bg = g.createRadialGradient(128, 128, 10, 128, 128, 128);
   bg.addColorStop(0, coreCol); bg.addColorStop(0.52, edgeCol); bg.addColorStop(1, '#050306'); g.fillStyle = bg; g.fillRect(0, 0, 256, 256);
   g.strokeStyle = 'rgba(0,0,0,0.62)'; g.lineWidth = 3.2;
@@ -53,23 +53,23 @@ function drawLampCell(g: CanvasRenderingContext2D, ox: number, oy: number, label
   g.shadowColor = 'rgba(0,0,0,0.85)'; g.shadowBlur = 8; g.fillStyle = '#ffffff'; g.fillText(label, 128, 129); g.restore();
 }
 function makeLampAtlas(): THREE.CanvasTexture {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 1024;
   const g = c.getContext('2d'); if (!g) throw new Error('Could not create 2D context for lamp atlas');
-  drawLampCell(g, 0, 0, 'WARP', '#1a90ff', '#06338c'); drawLampCell(g, 256, 0, 'SURGE', '#00e5ff', '#005f73');
-  drawLampCell(g, 0, 256, 'ESCAPE', '#ffb020', '#8c2d00'); drawLampCell(g, 256, 256, 'START', '#ff2230', '#780610');
+  drawLampCell(g, 0, 0, 'WARP', '#1a90ff', '#06338c'); drawLampCell(g, 512, 0, 'SURGE', '#00e5ff', '#005f73');
+  drawLampCell(g, 0, 512, 'ESCAPE', '#ffb020', '#8c2d00'); drawLampCell(g, 512, 512, 'START', '#ff2230', '#780610');
   const tx = new THREE.CanvasTexture(c);
-  tx.generateMipmaps = false; tx.minFilter = THREE.LinearFilter; tx.magFilter = THREE.LinearFilter;
+  tx.generateMipmaps = true; tx.minFilter = THREE.LinearMipmapLinearFilter; tx.magFilter = THREE.LinearFilter;
   tx.wrapS = THREE.ClampToEdgeWrapping; tx.wrapT = THREE.ClampToEdgeWrapping; tx.anisotropy = 1; tx.colorSpace = THREE.NoColorSpace; return tx;
 }
 
 const domeZ = (y: number): number => 0.016 + 0.036 * Math.cos((y / 0.17) * 1.15);
 function buildWingShape(): THREE.Shape {
   const s = new THREE.Shape();
-  s.moveTo(-0.39, 0.22); s.lineTo(0.39, 0.22); s.quadraticCurveTo(0.45, 0.22, 0.45, 0.16); s.lineTo(0.46, 0.1); s.lineTo(0.72, 0.1);
+  s.moveTo(-0.39, 0.44); s.lineTo(0.39, 0.44); s.quadraticCurveTo(0.45, 0.44, 0.45, 0.36); s.lineTo(0.46, 0.1); s.lineTo(0.72, 0.1);
   s.quadraticCurveTo(0.8, 0.1, 0.8, 0.02); s.lineTo(0.8, -0.25); s.quadraticCurveTo(0.8, -0.32, 0.72, -0.32); s.lineTo(0.44, -0.32);
   s.bezierCurveTo(0.26, -0.32, 0.28, -0.43, 0.13, -0.43); s.lineTo(-0.13, -0.43); s.bezierCurveTo(-0.28, -0.43, -0.26, -0.32, -0.44, -0.32);
   s.lineTo(-0.72, -0.32); s.quadraticCurveTo(-0.8, -0.32, -0.8, -0.25); s.lineTo(-0.8, 0.02); s.quadraticCurveTo(-0.8, 0.1, -0.72, 0.1);
-  s.lineTo(-0.46, 0.1); s.lineTo(-0.45, 0.16); s.quadraticCurveTo(-0.45, 0.22, -0.39, 0.22); return s;
+  s.lineTo(-0.46, 0.1); s.lineTo(-0.45, 0.36); s.quadraticCurveTo(-0.45, 0.44, -0.39, 0.44); return s;
 }
 function makeQuadRib(w: number): THREE.BufferGeometry {
   const s = new THREE.Shape(); s.moveTo(-0.17, 0);
@@ -93,8 +93,8 @@ function buildCurvedScalePlates(): THREE.BufferGeometry {
   geo.setIndex(idx); geo.computeVertexNormals(); return applyAtlasUv(geo, 'scale');
 }
 function buildCurvedHudGeo(): THREE.BufferGeometry {
-  // +25% taller curved screen (0.52 -> 0.65) for crisp mobile & desktop legibility.
-  const hudW = 1.04, hudH = 0.65, hudR = 2.4, geo = new THREE.PlaneGeometry(hudW, hudH, 12, 1), pos = geo.getAttribute('position');
+  // Exact 2:1 aspect ratio matching 1024x512 canvas texture (zero vertical stretch).
+  const hudW = 1.04, hudH = 0.52, hudR = 2.4, geo = new THREE.PlaneGeometry(hudW, hudH, 12, 1), pos = geo.getAttribute('position');
   for (let i = 0; i < pos.count; i++) { const a = pos.getX(i) / hudR; pos.setX(i, Math.sin(a) * hudR); pos.setZ(i, (1 - Math.cos(a)) * hudR); }
   geo.computeVertexNormals(); return geo;
 }
@@ -176,8 +176,8 @@ export function buildAetherConsole(
   const scaleMesh = new THREE.Mesh(scaleGeo, scaleMat); scaleMesh.name = 'Aether_Console_Scale'; scaleMesh.position.set(-0.61, -0.10, 0.014); con.add(scaleMesh); disposables.push(scaleGeo, scaleMat);
 
   const hudCanvas = new AetherHudCanvas(), hudPivot = new THREE.Group(); hudPivot.name = 'Cockpit_HUD';
-  // Effective screen tilt: -0.65 + 0.475 = -0.175 rad (~ -10 deg), clearing console wing and brackets.
-  hudPivot.position.set(0, 0.54, 0.16); hudPivot.rotation.x = 0.475; con.add(hudPivot);
+  // Effective screen tilt matches Pass 11 flush docking on the console crown.
+  hudPivot.position.set(0, 0.340, 0.096); hudPivot.rotation.x = 0.24; con.add(hudPivot);
   const hudGeo = buildCurvedHudGeo(), hudMat = new THREE.MeshBasicMaterial({ map: hudCanvas.texture, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
   const hudMesh = new THREE.Mesh(hudGeo, hudMat); hudMesh.name = 'Aether_Hud_Screen'; hudPivot.add(hudMesh); disposables.push(hudGeo, hudMat);
 
@@ -244,7 +244,11 @@ export function buildAetherConsole(
       glowMat.uniforms.uRightHaloA.value = eng ? 0.48 : 0.08;
       (lampMat.uniforms.uIndCol.value as THREE.Color).setHex(b.warpActive ? 0x1a90ff : b.leftKind === 'ESCAPE' ? 0xff8800 : b.leftKind === 'SURGE' ? 0x00e5ff : eng ? 0xff2230 : 0x224a62);
     },
-    setAnisotropy(n: number): void { hudCanvas.setAnisotropy(n); },
+    setAnisotropy(n: number): void {
+      const next = Math.max(1, Math.min(4, Math.floor(n || 1)));
+      hudCanvas.setAnisotropy(next);
+      if (lampAtlas.anisotropy !== next) { lampAtlas.anisotropy = next; lampAtlas.needsUpdate = true; }
+    },
     dispose(): void { if (disposed) return; disposed = true; hudCanvas.dispose(); for (let i = 0; i < disposables.length; i++) disposables[i].dispose(); },
   };
 }

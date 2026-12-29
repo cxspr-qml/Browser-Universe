@@ -31,17 +31,7 @@ float fbm(vec3 p) {
     p = p * 2.03 + vec3(11.3, 5.7, 3.1);
     a *= 0.5;
   }
-  return v / 0.9375;
-}
-float rfbm(vec3 p) {
-  float v = 0.0, a = 0.5;
-  for (int i = 0; i < 4; i++) {
-    float r = 1.0 - abs(noise3(p) * 2.0 - 1.0);
-    v += a * r * r;
-    p = p * 2.07 + vec3(7.9, 13.1, 4.3);
-    a *= 0.5;
-  }
-  return v / 0.9375;
+  return v;
 }
 highp float ignDither(highp vec2 fc) {
   return (fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
@@ -63,36 +53,20 @@ void main() {
   vec3 warp = vec3(fbm(s * 2.2 + 1.7), fbm(s * 2.2 + 7.2), fbm(s * 2.2 + 13.4));
   float nebField = fbm(s * 2.9 + (warp - 0.5) * 1.45);
   vec3 nebCol = mix(uNebulaA, uNebulaB, smoothstep(0.32, 0.72, fbm(s * 1.6 + warp * 0.65)));
-  col += nebCol * smoothstep(0.54, 0.85, nebField) * 0.27;
+  col += nebCol * smoothstep(0.54, 0.85, nebField) * 0.25;
 
-  // Luminous Milky Way band tinted subtly (12-18%) by sector nebula hues for distinct sectors.
+  // Smooth Milky Way band split by the Great Rift dark absorption lane.
   float bandInv = 1.0 / max(0.06, uBandWidth);
   float galWidth = exp(-(d.y * d.y) * (bandInv * bandInv));
   float coreFocus = smoothstep(-0.15, 0.88, dot(d, uCoreDir));
   float galTex = fbm(s * 4.8 + warp * 0.85);
-  vec3 mwBase = mix(
-    vec3(0.780, 0.612, 0.451),
-    vec3(0.949, 0.875, 0.753),
-    smoothstep(0.32, 0.82, galTex + coreFocus * 0.28)
-  );
-  vec3 sectorTint = mix(uNebulaA, uNebulaB, smoothstep(0.25, 0.75, coreFocus * 0.65 + galTex * 0.35));
-  float tintMix = mix(0.12, 0.18, smoothstep(0.20, 0.80, galTex));
-  vec3 mwCol = mix(mwBase, sectorTint * (0.78 + 0.35 * coreFocus), tintMix);
-  col += mwCol * galWidth * (0.40 + 0.60 * galTex) * (0.52 + 0.74 * coreFocus) * 0.68;
+  vec3 mwCol = mix(vec3(0.780, 0.612, 0.451), vec3(0.949, 0.875, 0.753), smoothstep(0.35, 0.82, galTex + coreFocus * 0.28));
+  col += mwCol * galWidth * (0.40 + 0.60 * galTex) * (0.50 + 0.72 * coreFocus) * 0.64;
 
-  // 4-octave ridged multifractal Great Rift + 2-tap coreward gradient proxy for crisp backlit silhouettes.
-  vec3 riftP = s * 7.2 + warp * 0.45 + vec3(3.1, -2.4, 8.8);
-  float riftRidge = rfbm(riftP);
-  vec3 coreProj = uCoreDir - d * dot(uCoreDir, d);
-  float coreProjLen = length(coreProj);
-  vec3 coreTang = coreProjLen > 0.01 ? coreProj / coreProjLen : vec3(1.0, 0.0, 0.0);
-  float riftGrad = rfbm(riftP + coreTang * 0.085) - riftRidge;
-  float riftDist = (d.y + (riftRidge - 0.46) * (uBandWidth * 0.62)) * (bandInv * 2.25);
-  float riftLane = exp(-(riftDist * riftDist)) * smoothstep(0.26, 0.76, riftRidge);
-  float absorb = clamp(riftLane * galWidth * 1.18, 0.0, 0.96);
-  float backlit = clamp(riftGrad * 3.8, 0.0, 1.0) * galWidth * smoothstep(0.16, 0.60, riftLane) * (0.35 + 0.65 * coreFocus);
-  col = mix(col, vec3(0.020, 0.016, 0.036), absorb);
-  col += mix(vec3(0.96, 0.78, 0.56), sectorTint, 0.25) * backlit * 0.24;
+  float riftNoise = fbm(s * 7.2 + vec3(3.1, -2.4, 8.8));
+  float riftDist = (d.y + (riftNoise - 0.5) * (uBandWidth * 0.55)) * (bandInv * 2.15);
+  float riftMask = exp(-(riftDist * riftDist)) * smoothstep(0.34, 0.72, riftNoise);
+  col = mix(col, vec3(0.055, 0.043, 0.102), riftMask * galWidth * 0.88);
 
   // IGN dither eliminates 8-bit banding across dark-space gradients inside the baked cubemap.
   col += ignDither(gl_FragCoord.xy);

@@ -38,8 +38,8 @@ mediump vec3 studioEnv(vec3 R, mediump float rough) {
   mediump float strip = pow(max(band, 0.0), mix(26.0, 2.5, rough)) * (1.0 - abs(R.y) * 0.65);
   return sky + (vec3(1.0, 0.96, 0.90) * e0 * 1.45 + vec3(0.76, 0.88, 1.0) * e1 * 0.95 + vec3(0.95, 0.82, 0.72) * e2 * 0.72 + vec3(0.92, 0.95, 1.0) * strip * 0.85) * blur;
 }
-mediump float ggxD(mediump float ndh, mediump float a) {
-  mediump float a2 = max(a * a, 0.002), d = ndh * ndh * (a2 - 1.0) + 1.0;
+highp float ggxD(highp float ndh, highp float a) {
+  highp float a2 = max(a * a, 0.002), d = ndh * ndh * (a2 - 1.0) + 1.0;
   return a2 / max(3.14159265 * d * d, 0.0005);
 }
 void main() {
@@ -58,12 +58,14 @@ void main() {
   float gIso = fract(sin(dot(floor(vObjPos * 160.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 0.022 - 0.011;
   mediump float grain = mix(mix(gIso, gLin, mLin), gRad, mRad);
   rough = clamp(rough + grain * 0.6, 0.04, 0.98);
-  float ndv = clamp(dot(N, V), 0.001, 1.0), omv = max(1.0 - ndv, 0.0);
-  mediump float ndl = max(dot(N, L), 0.0), ndh = max(dot(N, normalize(L + V)), 0.0);
-  mediump vec3 f0 = mix(vec3(0.04), vColor, metal), fres = f0 + (1.0 - f0) * pow(omv, 5.0);
+  highp float ndv = clamp(dot(N, V), 0.001, 1.0), omv = max(1.0 - ndv, 0.0);
+  highp float ndl = max(dot(N, L), 0.0), ndh = max(dot(N, normalize(L + V)), 0.0);
+  highp vec3 f0 = mix(vec3(0.04), vColor, metal);
+  highp vec3 fres = f0 + (1.0 - f0) * pow(omv, 5.0);
   mediump vec3 diff = vColor * (1.0 - metal) * (0.22 + 0.78 * ndl) * uLightColor * ao;
   mediump vec3 env = studioEnv(reflect(-V, N), rough) * fres * mix(0.65, 1.45, metal) * ao;
-  mediump vec3 specCol = uLightColor * (ggxD(ndh, rough * rough) * 0.25 * ndl) * mix(vec3(1.0), vColor, metal);
+  highp float rRough = rough;
+  mediump vec3 specCol = uLightColor * (ggxD(ndh, rRough * rRough) * 0.25 * ndl) * mix(vec3(1.0), vColor, metal);
   mediump vec3 fx = vec3(0.22, 0.56, 0.85) * uEngineGlow * 0.14 * max(-N.y, 0.0) + vec3(0.45, 0.28, 0.92) * uWarpPulse * 0.18 * pow(omv, 3.0)
     + vec3(1.0, 0.94, 0.84) * uStarWash * 0.24 * pow(omv, 2.5) + vec3(0.68, 0.82, 1.0) * uCockpitFlash * 0.55 * (0.35 + 0.65 * ndl)
     + vec3(0.95, 0.14, 0.10) * uRedLamp * 0.34 * (0.30 + 0.70 * max(-N.y * 0.5 + 0.5, 0.0));
@@ -201,9 +203,12 @@ function drawIrisTile(x: CanvasRenderingContext2D, ox: number, oy: number): void
 }
 
 function drawStickersTile(x: CanvasRenderingContext2D, ox: number, oy: number): void {
+  x.clearRect(ox, oy, 512, 512);
   const bgs = ['#f59a78', '#e9dcc4', '#3f2b6b', '#f2c14e', '#e9dcc4', '#2b2a55'];
   for (let i = 0; i < 6; i++) {
-    const sx = ox + (i % 3) * 170 + 4, sy = oy + Math.floor(i / 3) * 256 + 44;
+    const cx = ox + (i % 3) * 170 + 6, cy = oy + Math.floor(i / 3) * 256 + 46;
+    const sx = 0, sy = 0;
+    x.save(); x.translate(cx, cy); x.scale(158 / 162, 110 / 114);
     x.fillStyle = '#f4e9d8'; x.fillRect(sx, sy, 162, 114); x.fillStyle = bgs[i]; x.fillRect(sx + 6, sy + 6, 150, 102);
     x.fillStyle = '#2b1d3f'; x.textAlign = 'center'; x.font = 'bold 18px system-ui';
     if (i === 0) { x.fillText('Wish you', sx + 81, sy + 48); x.fillText('were here', sx + 81, sy + 76); }
@@ -212,6 +217,7 @@ function drawStickersTile(x: CanvasRenderingContext2D, ox: number, oy: number): 
     else if (i === 3) { x.beginPath(); x.arc(sx + 58, sy + 44, 7, 0, 7); x.arc(sx + 104, sy + 44, 7, 0, 7); x.fill(); x.strokeStyle = '#2b1d3f'; x.lineWidth = 6; x.beginPath(); x.arc(sx + 81, sy + 54, 32, 0.3, 2.85); x.stroke(); }
     else if (i === 4) { x.fillText('SOL-III', sx + 81, sy + 46); x.fillText('EARTH', sx + 81, sy + 74); for (let k = 0; k < 10; k++) { x.fillStyle = k % 2 ? '#3567b0' : '#d9584a'; x.fillRect(sx + 14 + k * 13, sy + 88, 9, 12); } }
     else { x.fillStyle = '#4aa3c7'; x.beginPath(); x.arc(sx + 81, sy + 57, 38, 0, 7); x.fill(); x.fillStyle = '#7ccf8a'; x.beginPath(); x.arc(sx + 68, sy + 46, 15, 0, 7); x.arc(sx + 96, sy + 72, 11, 0, 7); x.fill(); }
+    x.restore();
   }
 }
 
@@ -238,8 +244,8 @@ export function createStaticAtlas(): THREE.CanvasTexture {
   x.fillStyle = '#d99e26'; x.fillRect(256, 768, 256, 256); x.fillStyle = '#3b281b';
   for (let i = 10; i < 256; i += 24) x.fillRect(256 + i, 768, 5, 256);
   const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace; tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter;
-  tex.wrapS = THREE.ClampToEdgeWrapping; tex.wrapT = THREE.ClampToEdgeWrapping; tex.generateMipmaps = false; tex.needsUpdate = true;
+  tex.colorSpace = THREE.SRGBColorSpace; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping; tex.wrapT = THREE.ClampToEdgeWrapping; tex.generateMipmaps = true; tex.anisotropy = 1; tex.needsUpdate = true;
   return tex;
 }
 

@@ -227,7 +227,7 @@ export function buildClockAndPlants(uber: UberBatchBuilder, atlasTex: THREE.Canv
     const hit = oRear.clone().addScaledVector(d, 1 / Math.hypot(d.x / 1.68, d.y / 1.21, d.z / 1.7));
     const q = V(-hit.x / (1.68 * 1.68), -(hit.y - 0.22) / (1.21 * 1.21), -(hit.z - 2.25) / (1.7 * 1.7)).normalize(), pos = hit.addScaledVector(q, 0.02);
     const sg = new THREE.PlaneGeometry(0.22 * sl.scale, 0.155 * sl.scale), uv = sg.attributes.uv;
-    const u0 = ((k % 3) * 170 + 4) / 1024, u1 = u0 + 162 / 1024, sy = Math.floor(k / 3) * 256 + 44, v0 = 1 - (sy + 114) / 1024, v1 = 1 - sy / 1024;
+    const u0 = ((k % 3) * 170 + 6) / 1024, u1 = u0 + 158 / 1024, sy = Math.floor(k / 3) * 256 + 46, v0 = 1 - (sy + 110) / 1024, v1 = 1 - sy / 1024;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
     atlasGeos.push(prep(sg, new THREE.Matrix4().lookAt(pos.clone().add(q), pos, V(0, 1, 0)).setPosition(pos).multiply(new THREE.Matrix4().makeRotationZ(sl.rotZ)), true));
   });

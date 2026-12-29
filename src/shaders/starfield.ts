@@ -50,15 +50,15 @@ void main() {
 
   float normMag = clamp((${MAG_MAX.toFixed(1)} - aMag) / ${(MAG_MAX - MAG_MIN).toFixed(1)}, 0.0, 1.0);
   float dpr = clamp(uDpr, 1.0, 2.5);
-  float minCorePx = 0.92 * dpr;
+  float minCorePx = 1.15 * dpr;
   float fovScale = clamp(60.0 / max(15.0, uFovDeg), 0.7, 2.5);
   float magSq = normMag * normMag;
-  float idealCorePx = (0.62 + 2.15 * magSq * sqrt(max(normMag, 0.0))) * fovScale * dpr;
+  float idealCorePx = (0.72 + 2.55 * magSq * sqrt(max(normMag, 0.0))) * fovScale * dpr;
   float corePx = max(minCorePx, idealCorePx);
   float energyScale = (idealCorePx / corePx) * (idealCorePx / corePx);
 
   float haloWeight = smoothstep(0.45, 0.95, normMag);
-  float quadRadiusPx = corePx * mix(1.45, 1.75, haloWeight);
+  float quadRadiusPx = corePx * mix(1.80, 2.25, haloWeight);
   vec2 ndcHalf = (vec2(quadRadiusPx) * 2.0) / max(vec2(1.0), uViewportSize);
 
   vec4 clipCenter = projectionMatrix * vec4(viewCenter, 1.0);
@@ -89,9 +89,9 @@ void main() {
   float r = length(vLocal);
   float u = r / max(0.01, vCoreNorm);
 
-  // Tight sub-pixel Gaussian core with minimal monotonic skirt eliminates soft-blob haze.
-  float core = exp(-u * u * 5.2);
-  float skirt = 0.028 * exp(-u * 3.4) * vHaloWeight;
+  // Crisp Gaussian Airy core with subtle monotonic skirt keeps stars vivid on mobile screens.
+  float core = exp(-u * u * 2.35);
+  float skirt = 0.065 * exp(-u * 1.75) * vHaloWeight;
   float edgeFade = 1.0 - smoothstep(0.76, 1.0, r);
   float psf = (core + skirt) * edgeFade;
 

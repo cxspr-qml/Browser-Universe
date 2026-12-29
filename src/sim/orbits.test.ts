@@ -21,12 +21,12 @@ test('hashCoords and generateSystemFromCoords are deterministic', () => {
   assert.notEqual(hashCoords(14, -3, 8), hashCoords(14, -3, 9));
 });
 
-test('archetype distribution across 500 seeds matches ~78% single, ~14% binary, ~8% blackhole', () => {
+test('archetype distribution across 2000 seeds matches ~84.25% single, ~15% binary, ~0.75% blackhole', () => {
   const counts = { single: 0, binary: 0, blackhole: 0 };
-  for (let i = 0; i < 500; i++) counts[generateSystem(hashCoords(i, i * 3, -i)).archetype]++;
-  assert.ok(counts.single > 340 && counts.single < 435, `single=${counts.single}`);
-  assert.ok(counts.binary > 42 && counts.binary < 105, `binary=${counts.binary}`);
-  assert.ok(counts.blackhole > 18 && counts.blackhole < 70, `blackhole=${counts.blackhole}`);
+  for (let i = 0; i < 2000; i++) counts[generateSystem(hashCoords(i, i * 3, -i)).archetype]++;
+  assert.ok(counts.single > 1600 && counts.single < 1770, `single=${counts.single}`);
+  assert.ok(counts.binary > 230 && counts.binary < 370, `binary=${counts.binary}`);
+  assert.ok(counts.blackhole >= 6 && counts.blackhole <= 28, `blackhole=${counts.blackhole}`);
 });
 
 test('single star stays strictly at (0,0,0) with zero velocity over 600 simulated seconds', () => {

@@ -4,6 +4,7 @@ import {
   GAS_DIVE_FLOOR_RATIO, LANDING_APPROACH_THROTTLE, LANDING_CAPTURE_RATIO,
   LANDING_PARK_FRICTION, LANDING_PARK_THROTTLE, SURFACE_CLEARANCE_U,
 } from './constants';
+import { SKIM_PITCH_MAX_RAD, SKIM_PITCH_MIN_RAD, applyLocalTangentYawPitch, applyTangentBank } from './landingTangent';
 import { smoothstep } from './math';
 import { createPhaseResult, evalSurfacePhase } from './surfacePhase';
 
@@ -40,13 +41,11 @@ export function createLandingCandidate(): LandingCandidate {
     captureAlt: 0, isGas: false, planet: null, biomeName: '',
   };
 }
-
 export function resetLandingCandidate(out: LandingCandidate): void {
   out.kind = 'none'; out.id = ''; out.name = '';
   out.dist = Number.POSITIVE_INFINITY; out.alt = Number.POSITIVE_INFINITY;
   out.captureAlt = 0; out.isGas = false; out.planet = null; out.biomeName = '';
 }
-
 export function isGasPlanet(planet: Pick<PlanetBody, 'biome' | 'kind'>): boolean {
   return planet.biome === 'gas' || planet.biome === 'icegiant' || planet.kind === 'gas';
 }
@@ -89,7 +88,7 @@ export function alignBellyDown(q: Quat, nx: number, ny: number, nz: number, alph
   if (dot > 0.99999) return;
   if (dot < -0.99999) {
     const ax = Math.abs(ux) < 0.9 ? 1 : 0, az = 1 - ax;
-    const cx = -uz * az, cy = uz * ax - ux * az, cz = -uy * ax;
+    const cx = uy * az, cy = uz * ax - ux * az, cz = -uy * ax;
     const cl = Math.hypot(cx, cy, cz) || 1;
     _swing.x = cx / cl; _swing.y = cy / cl; _swing.z = cz / cl; _swing.w = 0;
   } else {
@@ -157,13 +156,20 @@ export function applyLocalYawPitchQuat(q: Quat, dYaw: number, dPitch: number): v
 
 export function applyBellyDownIfCaptured(
   state: ShipState, cand: LandingCandidate, inCapture: boolean, prevQ: Quat,
-  dYaw: number, dPitch: number, stickY: number, surging: boolean, dt: number
+  dYaw: number, dPitch: number, _stickY: number, surging: boolean, _dt: number,
+  isLanded = false, parkActive = false, vtolActive = false,
+  pitchMinRad = SKIM_PITCH_MIN_RAD, pitchMaxRad = SKIM_PITCH_MAX_RAD, bankRad = 0
 ): void {
-  if (!inCapture || cand.isGas || cand.kind === 'none' || surging || stickY > 0.15) return;
+  if (!inCapture || cand.isGas || cand.kind === 'none' || surging) return;
   state.quat.x = prevQ.x; state.quat.y = prevQ.y; state.quat.z = prevQ.z; state.quat.w = prevQ.w;
-  applyLocalYawPitchQuat(state.quat, dYaw, dPitch);
-  const alignW = 1 - smoothstep(cand.captureAlt * 0.55, cand.captureAlt, Math.max(0, cand.alt));
-  alignBellyDown(state.quat, cand.nx, cand.ny, cand.nz, (1 - Math.exp(-5.0 * dt)) * (0.45 + 0.55 * alignW));
+  const touchLocked = (isLanded || parkActive) && !vtolActive;
+  if (touchLocked) {
+    applyLocalTangentYawPitch(state.quat, cand.nx, cand.ny, cand.nz, dYaw * 0.65, 0, 0, 0);
+    alignBellyDown(state.quat, cand.nx, cand.ny, cand.nz, 1.0);
+  } else {
+    applyLocalTangentYawPitch(state.quat, cand.nx, cand.ny, cand.nz, dYaw, dPitch, pitchMinRad, pitchMaxRad);
+    applyTangentBank(state.quat, cand.nx, cand.ny, cand.nz, bankRad);
+  }
   extractYawPitchFromQuat(state.quat, _yp);
   state.yaw = _yp.yaw; state.pitch = _yp.pitch;
 }

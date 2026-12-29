@@ -90,7 +90,8 @@ function sampleOrbitAUs(count: number, minClearanceAU: number, hzScale: number, 
 }
 
 function rollHeader(rng: () => number, typeOverride?: SystemArchetype) {
-  const roll = rng(), archetype: SystemArchetype = typeOverride ?? (roll < 0.78 ? 'single' : roll < 0.92 ? 'binary' : 'blackhole');
+  const roll = rng();
+  const archetype: SystemArchetype = typeOverride ?? (roll < 0.8425 ? 'single' : roll < 0.9925 ? 'binary' : 'blackhole');
   const name = makeName(rng);
   if (archetype === 'single') {
     const baseSpec = pickStarSpec(rng()), specA = rng() < 0.07 ? applyGiantPreset(baseSpec) : baseSpec;
@@ -100,7 +101,8 @@ function rollHeader(rng: () => number, typeOverride?: SystemArchetype) {
     const [clsA, clsB] = BINARY_PAIRS[Math.floor(rng() * BINARY_PAIRS.length)], specA = getStarSpec(clsA), specB = getStarSpec(clsB);
     return { archetype, name, badge: 'BINARY', specA, specB, coreColor: specA.coreRgb };
   }
-  return { archetype, name, badge: 'SINGULARITY', specA: undefined, specB: undefined, coreColor: BH_CORE_RGB };
+  const bhBadge = typeOverride ? (rng() < 2 / 3 ? 'DORMANT BH' : 'X-RAY BH') : (roll < 0.9975 ? 'DORMANT BH' : 'X-RAY BH');
+  return { archetype, name, badge: bhBadge, specA: undefined, specB: undefined, coreColor: BH_CORE_RGB };
 }
 
 function pickSpawnHero(planets: PlanetBody[], targetAU: number, rng: () => number): { hero: PlanetBody; freeVista: boolean } {

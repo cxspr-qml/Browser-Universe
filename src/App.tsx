@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { GravityWellHud, type GravityWellHudHandle } from './components/GravityWellHud';
 import { MinimalControls } from './components/MinimalControls';
 import { PlanetPips, type PlanetPipsHandle } from './components/PlanetPips';
+import type { ThrustLeverHandle } from './components/ThrustLever';
 import type { InputController } from './engine/InputController';
 import { UniverseEngine } from './engine/UniverseEngine';
 
@@ -8,6 +10,8 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const flashRef = useRef<HTMLDivElement | null>(null);
   const pipsRef = useRef<PlanetPipsHandle | null>(null);
+  const gravHudRef = useRef<GravityWellHudHandle | null>(null);
+  const leverRef = useRef<ThrustLeverHandle | null>(null);
   const engineRef = useRef<UniverseEngine | null>(null);
   const [input, setInput] = useState<InputController | null>(null);
   const [pipsEnabled, setPipsEnabled] = useState(true);
@@ -19,12 +23,16 @@ export default function App() {
     const engine = new UniverseEngine(canvas, flashRef.current);
     engineRef.current = engine;
     engine.setPipsHandle(pipsRef.current);
+    engine.setGravityHudHandle(gravHudRef.current);
+    engine.setLeverHandle(leverRef.current);
     setInput(engine.input);
     const unsubPips = engine.input.onPipsToggle((enabled) => setPipsEnabled(enabled));
 
     return () => {
       unsubPips();
       engine.setPipsHandle(null);
+      engine.setGravityHudHandle(null);
+      engine.setLeverHandle(null);
       engineRef.current = null;
       setInput(null);
       engine.dispose();
@@ -49,9 +57,11 @@ export default function App() {
         }}
       />
       <PlanetPips ref={pipsRef} defaultVisible={pipsEnabled} />
+      <GravityWellHud ref={gravHudRef} />
       <MinimalControls
         input={input}
         pipsEnabled={pipsEnabled}
+        leverRef={leverRef}
         onTogglePips={() => engineRef.current?.input.togglePips()}
         onAudioUnlock={() => engineRef.current?.unlockAudio()}
       />

@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { CockpitFreeLook } from '../cockpit/cockpitFreeLook';
+import type { GravityWellHudHandle } from '../components/GravityWellHud';
 import type { PlanetPipsHandle } from '../components/PlanetPips';
+import type { ThrustLeverHandle } from '../components/ThrustLever';
 import { StarStreakField } from '../render/dustShader';
 import type { GlareState } from '../render/glareState';
+import { OrbitalDebris } from '../render/orbitalDebris';
 import { OuterRimField } from '../render/outerRimField';
 import { createRelativisticWarpState } from '../render/relativisticWarp';
 import { SystemRenderer, type InterstellarRenderState } from '../render/systemRenderer';
@@ -10,9 +13,11 @@ import { WarpStreaks } from '../render/warpStreaks';
 import { DeepSkyLandmarks } from '../shaders/deepSkyLandmarks';
 import { bakeMilkyWaySky, type BakedSky } from '../shaders/milkyWay';
 import { InstancedStarfield } from '../shaders/starfield';
-import { CRUISE_MAX, SPACE_FAR, SPACE_NEAR } from '../sim/constants';
+import { CRUISE_MAX, LANDING_PARK_THROTTLE, SPACE_FAR, SPACE_NEAR } from '../sim/constants';
 import { createShipStateForSystem, stepFlightPhysics } from '../sim/flightPhysics';
+import { createGravityHudData, GravityWellTracker } from '../sim/gravityHudMath';
 import { InterstellarController } from '../sim/interstellarController';
+import { formatSpeedInstant } from '../sim/speedUnits';
 import { generateSystemFromCoords } from '../sim/systemGen';
 import { WarpController } from '../sim/warpController';
 import type { ShipState, StarSystem, Vec3d } from '../types/space';
@@ -39,13 +44,14 @@ export class UniverseEngine {
   private readonly sky: BakedSky; private readonly starfield: InstancedStarfield;
   private readonly landmarks: DeepSkyLandmarks; private readonly streaks: StarStreakField; private readonly impactFx = new ImpactFx();
   private readonly sysRenderer: SystemRenderer; private readonly bodyEnv: BodyEnv; private readonly outerRimField: OuterRimField;
-  private readonly warpStreaks: WarpStreaks; private readonly warpCtrl = new WarpController();
+  private readonly orbitalDebris = new OrbitalDebris(); private readonly warpStreaks: WarpStreaks; private readonly warpCtrl = new WarpController();
   private readonly interstellar = new InterstellarController();
-  private readonly cockpit: CockpitRig; private readonly freeLook: CockpitFreeLook;
-  private readonly audio = new AudioEngine(); private pipsHandle: PlanetPipsHandle | null = null;
+  private readonly gravTracker = new GravityWellTracker(); private readonly gravHudData = createGravityHudData();
+  private readonly cockpit: CockpitRig; private readonly freeLook: CockpitFreeLook; private readonly audio = new AudioEngine();
+  private pipsHandle: PlanetPipsHandle | null = null; private gravHudHandle: GravityWellHudHandle | null = null; private leverHandle: ThrustLeverHandle | null = null;
   private readonly pipProjector = createPlanetPipProjector(); private readonly surgeDom: SurgeDomCache = { el: null, lastArmed: '', lastLock: '' };
   private readonly telemetryFx: TelemetryFx = { streaksVisible: false, rimVisible: false, shatterCount: 0 };
-  private readonly telemetryEnv: TelemetryEnv = { cdlodNodes: 0, stormActive: false, dpr: 1 };
+  private readonly telemetryEnv: TelemetryEnv = { cdlodNodes: 0, stormActive: false, dpr: 1, debrisCount: 0, debrisVisible: false };
   private system: StarSystem; private state: ShipState;
   private readonly unsubs: (() => void)[] = []; private readonly resizeObserver: ResizeObserver;
 
@@ -56,15 +62,15 @@ export class UniverseEngine {
   private readonly glareState: GlareState = { eGlare: 0, exposure: 1.0, magLimit: 6.5, veilStrength: 0 };
   private readonly warpState = createRelativisticWarpState();
   private readonly interstellarRender: InterstellarRenderState = {
-    hideSystem: false, expandPos: 1, expandScale: 1,
-    cruiseOrigin: { rx: 0, ry: 0, rz: 0, r: 1, g: 1, b: 1 }, cruiseTarget: { rx: 0, ry: 0, rz: 0, r: 1, g: 1, b: 1 },
+    hideSystem: false, expandPos: 1, expandScale: 1, cruiseOrigin: { rx: 0, ry: 0, rz: 0, r: 1, g: 1, b: 1 }, cruiseTarget: { rx: 0, ry: 0, rz: 0, r: 1, g: 1, b: 1 },
   };
   private readonly cruiseOverlay: CockpitCruiseOverlay = { phase: 'in_system' };
 
   private rafId = 0; private timeoutId = 0; private disposed = false; private contextLost = false;
   private audioReady = false; private prevSurgeArmed = false; private prevCruisePhase = 'in_system';
   private lastTime = 0; private elapsed = 0; private simTime = 0; private datasetTimer = 0;
-  private cruiseScreenAcc = 0; private baseFov = 60; private viewCssW = 1; private viewCssH = 1;
+  private cruiseScreenAcc = 0; private cmdSpeedAcc = 0.09; private lastCmdSpeedText = '';
+  private baseFov = 60; private viewCssW = 1; private viewCssH = 1;
 
   private readonly onContextLost = (e: Event): void => { e.preventDefault(); this.contextLost = true; };
   private readonly onContextRestored = (): void => { this.contextLost = false; this.lastTime = performance.now(); };
@@ -96,11 +102,10 @@ export class UniverseEngine {
     this.sysRenderer = new SystemRenderer(); this.bodyEnv = new BodyEnv(!this.isHighEnd);
     this.skyScene.add(this.sky.mesh, this.starfield.mesh, this.landmarks.group, this.sysRenderer.analyticStar.mesh, this.bodyEnv.stormDive.group);
     this.streaks = new StarStreakField(!this.isHighEnd); this.outerRimField = new OuterRimField(!this.isHighEnd); this.warpStreaks = new WarpStreaks();
-    this.spaceScene.add(this.streaks.mesh, this.sysRenderer.root, this.bodyEnv.terrain.mesh, this.outerRimField.mesh, this.impactFx.shardBurst.mesh, this.warpStreaks.lines);
-    this.sysRenderer.loadSystem(this.system, this.isHighEnd);
-
+    this.spaceScene.add(this.streaks.mesh, this.sysRenderer.root, this.bodyEnv.terrain.mesh, this.outerRimField.mesh, this.orbitalDebris.group, this.impactFx.shardBurst.mesh, this.warpStreaks.lines);
+    this.sysRenderer.loadSystem(this.system, this.isHighEnd); this.orbitalDebris.loadSystem(this.system, !this.isHighEnd);
     // Cockpit stage shares the baked Milky Way cubemap so reflections stay static-cost.
-    this.cockpit = new CockpitRig(aspect, this.sky.cubeTarget.texture);
+    this.cockpit = new CockpitRig(aspect, this.sky.cubeTarget.texture); this.cockpit.screen.setAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
     this.unsubs.push(
       this.input.onWarpRequest(() => {
         if (this.warpCtrl.trigger(this.system.gx, this.system.gy, this.system.gz, this.state.yaw, this.state.pitch, this.baseFov)) {
@@ -122,6 +127,8 @@ export class UniverseEngine {
 
   unlockAudio(): void { this.audio.unlock(); }
   setPipsHandle(handle: PlanetPipsHandle | null): void { this.pipsHandle = handle; }
+  setGravityHudHandle(handle: GravityWellHudHandle | null): void { this.gravHudHandle = handle; }
+  setLeverHandle(handle: ThrustLeverHandle | null): void { this.leverHandle = handle; this.lastCmdSpeedText = ''; this.cmdSpeedAcc = 0.09; }
 
   private stepPhysics(dt: number, warped: boolean): void {
     stepFlightPhysics(this.state, this.input.sample(dt), this.system, this.simTime, dt, warped);
@@ -130,7 +137,7 @@ export class UniverseEngine {
 
   private installSystem(gx: number, gy: number, gz: number, keepVel: boolean): void {
     const prevSpeed = this.state.speed, prevThr = this.state.throttle, prevThrBlend = this.state.throttleBlend, prevEng = this.state.engineOn;
-    this.impactFx.reset(); this.sysRenderer.clearSystem(); this.system = generateSystemFromCoords(gx, gy, gz);
+    this.impactFx.reset(); this.gravTracker.reset(); this.sysRenderer.clearSystem(); this.system = generateSystemFromCoords(gx, gy, gz);
     this.simTime = 0; this.prevSurgeArmed = false; this.state = createShipStateForSystem(this.system);
     if (keepVel) {
       const s = this.state, sp = Math.min(prevSpeed, CRUISE_MAX * 0.84);
@@ -138,7 +145,8 @@ export class UniverseEngine {
       s.velX = this.scratchCamFwd.x * sp; s.velY = this.scratchCamFwd.y * sp; s.velZ = this.scratchCamFwd.z * sp;
       s.speed = sp; s.relSpeed = sp; s.throttle = prevThr; s.throttleBlend = prevThrBlend; s.engineOn = prevEng;
     }
-    this.sysRenderer.loadSystem(this.system, this.isHighEnd); this.sky.triggerRebake(this.system.seed); this.sky.mesh.rotation.set(0, 0, 0);
+    this.sysRenderer.loadSystem(this.system, this.isHighEnd); this.orbitalDebris.loadSystem(this.system, !this.isHighEnd);
+    this.sky.triggerRebake(this.system.seed); this.sky.mesh.rotation.set(0, 0, 0);
     if (!keepVel) {
       const galNormal = this.sky.getGalacticNormal();
       this.starfield.rebuild(this.system.seed, galNormal); this.landmarks.rebuild(this.system.seed, galNormal); this.interstellar.reset(this.system);
@@ -197,6 +205,9 @@ export class UniverseEngine {
     this.sysRenderer.update(s.posX, s.posY, s.posZ, this.spaceCamera.quaternion, this.simTime, this.elapsed, dt, viewPxH, targetFov, viewPxW / viewPxH, ws, ir);
     this.scratchStarCol[0] = s.starLightR; this.scratchStarCol[1] = s.starLightG; this.scratchStarCol[2] = s.starLightB;
     this.bodyEnv.update(dt, this.elapsed % 600, s.posX, s.posY, s.posZ, this.spaceCamera.quaternion, this.system, this.simTime, this.scratchStarDir, this.scratchStarCol, isCruise, w.phase === 'idle', this.onThunder);
+    const st0 = this.system.stars[0]?.lightColor;
+    this.scratchStarCol[0] = st0 ? st0[0] : 1; this.scratchStarCol[1] = st0 ? st0[1] : 0.82; this.scratchStarCol[2] = st0 ? st0[2] : 0.55;
+    this.orbitalDebris.update(s.posX, s.posY, s.posZ, this.simTime, isCruise || w.phase !== 'idle' ? 0.99 : ws.beta, this.scratchStarCol, viewPxH, targetFov);
     this.impactFx.step(dt, this.simTime, s, ws.beta, isCruise, w.phase === 'idle', this.sysRenderer.getBelt(), this.onBeltImpact);
     this.warpStreaks.update(w.streakStrength, this.spaceCamera.quaternion, this.elapsed);
 
@@ -216,6 +227,16 @@ export class UniverseEngine {
     if (this.audioReady && !this.prevSurgeArmed && s.surgeArmed) this.audio.playSurgeArm();
     this.prevSurgeArmed = s.surgeArmed; this.audio.update(s.throttle, s.engineOn, s.gravG, s.surgeTimer > 0);
     syncSurgeAttributes(s, this.surgeDom);
+    if (this.gravHudHandle) {
+      if (isCruise || w.phase !== 'idle') { this.gravHudData.visible = false; this.gravHudData.opacity = 0; }
+      else this.gravTracker.update(this.system, this.simTime, s, this.gravHudData);
+      this.gravHudHandle.update(this.gravHudData, this.elapsed * 1000);
+    }
+    this.cmdSpeedAcc += dt;
+    if (this.leverHandle && (forceScreen || this.cmdSpeedAcc >= 0.09)) {
+      this.cmdSpeedAcc = 0; const cmd = !s.engineOn || s.throttle <= LANDING_PARK_THROTTLE ? '0 m/s' : formatSpeedInstant(s.targetSpeed);
+      if (cmd !== this.lastCmdSpeedText) { this.lastCmdSpeedText = cmd; this.leverHandle.setCommandedSpeed(cmd); }
+    }
     if (this.pipsHandle) {
       const showPips = this.input.isPipsEnabled() && w.phase === 'idle';
       this.pipsHandle.update(showPips ? projectPlanetPips(this.pipProjector, this.system, this.simTime, s.posX, s.posY, s.posZ, this.spaceCamera, this.viewCssW, this.viewCssH, s.nearestName, ws, snap) : this.pipProjector.out, showPips);
@@ -226,6 +247,7 @@ export class UniverseEngine {
     const fx = this.telemetryFx, env = this.telemetryEnv;
     fx.streaksVisible = this.streaks.mesh.visible; fx.rimVisible = this.outerRimField.mesh.visible; fx.shatterCount = this.impactFx.getShatterCount();
     env.cdlodNodes = this.bodyEnv.getActiveNodes(); env.stormActive = this.bodyEnv.isStormActive(); env.dpr = this.dprScaler.getCurrent();
+    env.debrisCount = this.orbitalDebris.getCount(); env.debrisVisible = this.orbitalDebris.isVisible();
     writeTelemetryDataset(this.system, this.state, this.warpCtrl.getPhase(), this.glareState, this.landmarks.getActiveTypes(), this.sysRenderer.getNearestStarHR(), this.interstellar.snapshot, fx, env);
   }
 
@@ -264,8 +286,8 @@ export class UniverseEngine {
     this.canvas.removeEventListener('pointerdown', this.onFirstGesture);
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
-    this.pipsHandle = null; this.audio.dispose(); this.freeLook.dispose(); this.input.dispose(); this.cockpit.dispose();
-    this.bodyEnv.dispose(); this.sysRenderer.dispose(); this.outerRimField.dispose(); this.warpStreaks.dispose(); this.streaks.dispose();
+    this.pipsHandle = null; this.gravHudHandle = null; this.leverHandle = null; this.audio.dispose(); this.freeLook.dispose(); this.input.dispose(); this.cockpit.dispose();
+    this.bodyEnv.dispose(); this.sysRenderer.dispose(); this.outerRimField.dispose(); this.orbitalDebris.clear(); this.orbitalDebris.dispose(); this.warpStreaks.dispose(); this.streaks.dispose();
     this.impactFx.dispose(); this.starfield.dispose(); this.landmarks.dispose(); this.sky.dispose(); this.renderer.dispose();
   }
 }

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import type { PointerEvent as ReactPointerEvent, Ref } from 'react';
 import type { InputController } from '../engine/InputController';
-import { ThrustLever } from './ThrustLever';
+import { ThrustLever, type ThrustLeverHandle } from './ThrustLever';
 
 export interface MinimalControlsProps {
   input: InputController | null;
   pipsEnabled?: boolean;
   onTogglePips?: () => void;
   onAudioUnlock?: () => void;
+  leverRef?: Ref<ThrustLeverHandle>;
 }
 
 function safeCapture(el: HTMLElement, id: number): void {
@@ -21,7 +22,7 @@ function safeRelease(el: HTMLElement, id: number): void {
   } catch { /* already released */ }
 }
 
-export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnlock }: MinimalControlsProps) {
+export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnlock, leverRef }: MinimalControlsProps) {
   const [engineOn, setEngineOn] = useState(false);
   const [localPips, setLocalPips] = useState(true);
   const [engineSurgeArmed, setEngineSurgeArmed] = useState(false);
@@ -130,7 +131,7 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
         >
           {horizonLocked ? 'LOCK' : 'SURGE'}
         </button>
-        <ThrustLever input={input} onAudioUnlock={onAudioUnlock} />
+        <ThrustLever ref={leverRef} input={input} onAudioUnlock={onAudioUnlock} />
       </div>
 
       <div className="pointer-events-none flex flex-col items-center rounded-t-md border border-b-0 border-slate-500/45 bg-gradient-to-b from-slate-800/82 to-slate-950/92 px-1.5 pb-1 pt-1.5 shadow-[0_-4px_20px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.14)] min-[420px]:px-2 sm:px-2.5 sm:pb-1 sm:pt-1">

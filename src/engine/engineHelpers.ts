@@ -8,7 +8,7 @@ import type { InterstellarSnapshot } from '../sim/interstellarController';
 import type { ShipState, StarSystem, SystemArchetype, Vec3d } from '../types/space';
 
 export interface TelemetryFx { streaksVisible: boolean; rimVisible: boolean; shatterCount: number; }
-export interface TelemetryEnv { cdlodNodes: number; stormActive: boolean; dpr: number; }
+export interface TelemetryEnv { cdlodNodes: number; stormActive: boolean; dpr: number; debrisCount?: number; debrisVisible?: boolean; }
 export interface SurgeDomCache { el: HTMLElement | null; lastArmed: string; lastLock: string; }
 export interface PlanetPipProjector {
   pool: PlanetPipItem[]; clusterPool: PlanetPipItem[]; out: PlanetPipItem[];
@@ -234,6 +234,7 @@ export function writeTelemetryDataset(
     d.surfacePhase = s.surfacePhase; d.biomeName = s.biomeName;
     d.isLanded = s.isLanded ? 'true' : 'false'; d.altToSurface = String(Math.round(s.altToSurface));
     d.cdlodNodes = String(env.cdlodNodes); d.stormActive = env.stormActive ? 'true' : 'false'; d.dpr = env.dpr.toFixed(2);
+    if (env.debrisCount !== undefined) d.debrisCount = String(env.debrisCount); if (env.debrisVisible !== undefined) d.debrisVisible = env.debrisVisible ? 'true' : 'false';
   }
 }
 

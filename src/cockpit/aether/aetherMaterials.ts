@@ -16,64 +16,64 @@ void main() {
 
 const STUDIO_FRAG = /* glsl */ `
 precision highp float;
-uniform vec3 uSunDir, uLightColor;
-uniform float uEngineGlow, uWarpPulse, uTime;
-varying vec3 vObjPos, vNormalW, vViewPos;
-varying mediump vec3 vColor; varying mediump vec4 vMatProps;
-vec3 toSrgb(vec3 c) {
-  vec3 k = clamp(c, 0.0, 1.0);
+uniform vec3 uSunDir; uniform mediump vec3 uLightColor;
+uniform mediump float uEngineGlow, uWarpPulse, uStarWash, uCockpitFlash, uRedLamp;
+uniform float uTime;
+varying vec3 vObjPos, vNormalW, vViewPos; varying mediump vec3 vColor; varying mediump vec4 vMatProps;
+mediump vec3 toSrgb(mediump vec3 c) {
+  mediump vec3 k = clamp(c, 0.0, 1.0);
   return mix(k * 12.92, 1.055 * pow(max(k, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), k));
 }
-// Analytic studio reflection matching sky #454852, 3 softboxes, and 9 vertical strip lights.
-vec3 studioEnv(vec3 R, float rough) {
-  float blur = 1.0 - rough * 0.82;
-  vec3 sky = mix(vec3(0.036, 0.040, 0.050), vec3(0.064, 0.070, 0.088), clamp(R.y * 0.5 + 0.5, 0.0, 1.0));
-  float e0 = pow(max(dot(R, vec3(0.0, 1.0, 0.0)), 0.0), mix(18.0, 4.0, rough));
-  float e1 = pow(max(dot(R, normalize(vec3(28.0, 8.0, -15.0))), 0.0), mix(14.0, 3.5, rough));
-  float e2 = pow(max(dot(R, normalize(vec3(-28.0, 5.0, 15.0))), 0.0), mix(12.0, 3.5, rough));
-  float band = cos(atan(R.z, R.x) * 9.0) * 0.5 + 0.5;
-  float strip = pow(max(band, 0.0), mix(26.0, 2.5, rough)) * (1.0 - abs(R.y) * 0.65);
+// Analytic studio reflection matching sky #454852, 3 softboxes, and 9 Chebyshev strips (zero atan).
+mediump vec3 studioEnv(vec3 R, mediump float rough) {
+  mediump float blur = 1.0 - rough * 0.82;
+  mediump vec3 sky = mix(vec3(0.036, 0.040, 0.050), vec3(0.064, 0.070, 0.088), clamp(R.y * 0.5 + 0.5, 0.0, 1.0));
+  mediump float e0 = pow(max(dot(R, vec3(0.0, 1.0, 0.0)), 0.0), mix(18.0, 4.0, rough));
+  mediump float e1 = pow(max(dot(R, normalize(vec3(28.0, 8.0, -15.0))), 0.0), mix(14.0, 3.5, rough));
+  mediump float e2 = pow(max(dot(R, normalize(vec3(-28.0, 5.0, 15.0))), 0.0), mix(12.0, 3.5, rough));
+  mediump vec2 rz = R.xz * inversesqrt(max(dot(R.xz, R.xz), 1e-4));
+  mediump float c2 = rz.x * rz.x - rz.y * rz.y, s2 = 2.0 * rz.x * rz.y;
+  mediump float c4 = c2 * c2 - s2 * s2, s4 = 2.0 * c2 * s2;
+  mediump float band = ((c4 * c4 - s4 * s4) * rz.x - (2.0 * c4 * s4) * rz.y) * 0.5 + 0.5;
+  mediump float strip = pow(max(band, 0.0), mix(26.0, 2.5, rough)) * (1.0 - abs(R.y) * 0.65);
   return sky + (vec3(1.0, 0.96, 0.90) * e0 * 1.45 + vec3(0.76, 0.88, 1.0) * e1 * 0.95 + vec3(0.95, 0.82, 0.72) * e2 * 0.72 + vec3(0.92, 0.95, 1.0) * strip * 0.85) * blur;
 }
-float ggxD(float ndh, float a) {
-  float a2 = max(a * a, 0.002); float d = ndh * ndh * (a2 - 1.0) + 1.0;
+mediump float ggxD(mediump float ndh, mediump float a) {
+  mediump float a2 = max(a * a, 0.002), d = ndh * ndh * (a2 - 1.0) + 1.0;
   return a2 / max(3.14159265 * d * d, 0.0005);
 }
 void main() {
-  mediump float metal = vMatProps.x, rough = clamp(vMatProps.y, 0.04, 0.98);
-  mediump float ao = mix(0.35, 1.0, vMatProps.z), mode = vMatProps.w;
+  mediump float metal = vMatProps.x, rough = clamp(vMatProps.y, 0.04, 0.98), ao = mix(0.35, 1.0, vMatProps.z), mode = vMatProps.w;
   if (mode > 0.88) {
-    vec3 em = vColor * (0.88 + 0.28 * uEngineGlow + 0.35 * uWarpPulse + 0.04 * sin(uTime * 2.4));
+    mediump vec3 em = vColor * (0.88 + 0.28 * uEngineGlow + 0.35 * uWarpPulse + 0.04 * sin(uTime * 2.4));
     gl_FragColor = vec4(toSrgb(em / (1.0 + 0.18 * em)), 1.0); return;
   }
   vec3 N = normalize(vNormalW); if (!gl_FrontFacing) N = -N;
   vec3 V = normalize(vViewPos), L = normalize(uSunDir);
-  float mLin = step(0.18, mode) * step(mode, 0.50), mRad = step(0.50, mode) * step(mode, 0.86);
+  mediump float mLin = step(0.18, mode) * step(mode, 0.50), mRad = step(0.50, mode) * step(mode, 0.86);
   float gLin = sin(vObjPos.z * 210.0 + vObjPos.x * 40.0) * 0.024;
-  float gRad = sin(length(vObjPos.xz) * 260.0 + atan(vObjPos.z, vObjPos.x) * 4.0) * 0.024;
+  mediump vec2 pz = vObjPos.xz * inversesqrt(max(dot(vObjPos.xz, vObjPos.xz), 1e-4));
+  mediump float p2 = pz.x * pz.x - pz.y * pz.y, q2 = 2.0 * pz.x * pz.y;
+  float gRad = sin(length(vObjPos.xz) * 260.0 + (p2 * p2 - q2 * q2) * 2.2) * 0.024;
   float gIso = fract(sin(dot(floor(vObjPos * 160.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 0.022 - 0.011;
-  float grain = mix(mix(gIso, gLin, mLin), gRad, mRad);
+  mediump float grain = mix(mix(gIso, gLin, mLin), gRad, mRad);
   rough = clamp(rough + grain * 0.6, 0.04, 0.98);
-  float ndv = clamp(dot(N, V), 0.001, 1.0), ndl = max(dot(N, L), 0.0), ndh = max(dot(N, normalize(L + V)), 0.0);
-  vec3 f0 = mix(vec3(0.04), vColor, metal);
-  vec3 fres = f0 + (1.0 - f0) * pow(max(1.0 - ndv, 0.0), 5.0);
-  vec3 diff = vColor * (1.0 - metal) * (0.22 + 0.78 * ndl) * uLightColor * ao;
-  vec3 env = studioEnv(reflect(-V, N), rough) * fres * mix(0.65, 1.45, metal) * ao;
-  vec3 specCol = uLightColor * (ggxD(ndh, rough * rough) * 0.25 * ndl) * mix(vec3(1.0), vColor, metal);
-  vec3 fx = vec3(0.22, 0.56, 0.85) * uEngineGlow * 0.14 * max(-N.y, 0.0) + vec3(0.45, 0.28, 0.92) * uWarpPulse * 0.18 * pow(1.0 - ndv, 3.0);
-  vec3 col = (diff + specCol + env + fx) * (1.0 + grain * 1.4);
+  float ndv = clamp(dot(N, V), 0.001, 1.0), omv = max(1.0 - ndv, 0.0);
+  mediump float ndl = max(dot(N, L), 0.0), ndh = max(dot(N, normalize(L + V)), 0.0);
+  mediump vec3 f0 = mix(vec3(0.04), vColor, metal), fres = f0 + (1.0 - f0) * pow(omv, 5.0);
+  mediump vec3 diff = vColor * (1.0 - metal) * (0.22 + 0.78 * ndl) * uLightColor * ao;
+  mediump vec3 env = studioEnv(reflect(-V, N), rough) * fres * mix(0.65, 1.45, metal) * ao;
+  mediump vec3 specCol = uLightColor * (ggxD(ndh, rough * rough) * 0.25 * ndl) * mix(vec3(1.0), vColor, metal);
+  mediump vec3 fx = vec3(0.22, 0.56, 0.85) * uEngineGlow * 0.14 * max(-N.y, 0.0) + vec3(0.45, 0.28, 0.92) * uWarpPulse * 0.18 * pow(omv, 3.0)
+    + vec3(1.0, 0.94, 0.84) * uStarWash * 0.24 * pow(omv, 2.5) + vec3(0.68, 0.82, 1.0) * uCockpitFlash * 0.55 * (0.35 + 0.65 * ndl)
+    + vec3(0.95, 0.14, 0.10) * uRedLamp * 0.34 * (0.30 + 0.70 * max(-N.y * 0.5 + 0.5, 0.0));
+  mediump vec3 col = (diff + specCol + env + fx) * (1.0 + grain * 1.4);
   gl_FragColor = vec4(toSrgb(col / (1.0 + col * 0.34)), 1.0);
 }`;
 
 export function createStudioMetalMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: {
-      uSunDir: { value: new THREE.Vector3(0.42, 0.68, -0.58).normalize() },
-      uLightColor: { value: new THREE.Color(0xfff4e6) },
-      uEngineGlow: { value: 0.35 },
-      uWarpPulse: { value: 0.0 },
-      uTime: { value: 0.0 },
-    },
+    uniforms: { uSunDir: { value: new THREE.Vector3(0.42, 0.68, -0.58).normalize() }, uLightColor: { value: new THREE.Color(0xfff4e6) }, uEngineGlow: { value: 0.35 }, uWarpPulse: { value: 0.0 }, uTime: { value: 0.0 }, uStarWash: { value: 0.0 }, uCockpitFlash: { value: 0.0 }, uRedLamp: { value: 0.0 } },
     vertexShader: STUDIO_VERT, fragmentShader: STUDIO_FRAG, side: THREE.DoubleSide,
   });
 }
@@ -241,4 +241,11 @@ export function createStaticAtlas(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace; tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter;
   tex.wrapS = THREE.ClampToEdgeWrapping; tex.wrapT = THREE.ClampToEdgeWrapping; tex.generateMipmaps = false; tex.needsUpdate = true;
   return tex;
+}
+
+export function setStudioEnvFx(mat: THREE.ShaderMaterial, starWash: number, cockpitFlash: number, redLamp: number): void {
+  const u = mat.uniforms;
+  if (u.uStarWash) u.uStarWash.value = starWash;
+  if (u.uCockpitFlash) u.uCockpitFlash.value = cockpitFlash;
+  if (u.uRedLamp) u.uRedLamp.value = redLamp;
 }

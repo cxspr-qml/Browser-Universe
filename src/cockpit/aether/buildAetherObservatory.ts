@@ -1,17 +1,47 @@
 import * as THREE from 'three';
-import { buildAetherConsole } from './aetherConsole';
+import { buildAetherConsole, type GlowPartEntry } from './aetherConsole';
 import { buildAetherHull } from './aetherHull';
-import { createStaticAtlas, createStudioMetalMaterial } from './aetherMaterials';
+import { createStaticAtlas, createStudioMetalMaterial, setStudioEnvFx } from './aetherMaterials';
 import { buildRearSanctuary } from './aetherRearSanctuary';
 import { buildAetherSpearAndSeat } from './aetherSpearAndSeat';
 import { buildAetherThrusters } from './aetherThrusters';
 import type { AetherHudState, AetherObservatoryHandle, AetherZoneBHandle } from './aetherTypes';
+import { UberBatchBuilder } from './aetherUberMerge';
 
 const DEG2RAD = Math.PI / 180;
 const ZONE_B_ENTER_RAD = 55 * DEG2RAD;
 const ZONE_B_EXIT_RAD = 48 * DEG2RAD;
 
-export function buildAetherObservatory(): AetherObservatoryHandle {
+export interface AetherObservatoryFullHandle extends AetherObservatoryHandle {
+  setEnvironmentFx: (starWash: number, cockpitFlash: number, redLamp: number) => void;
+}
+
+const _envFxMap = new WeakMap<AetherObservatoryHandle, THREE.ShaderMaterial>();
+
+export function setAetherEnvFx(
+  handle: AetherObservatoryHandle,
+  starWash: number,
+  cockpitFlash: number,
+  redLamp: number,
+): void {
+  const mat = _envFxMap.get(handle);
+  if (mat) setStudioEnvFx(mat, starWash, cockpitFlash, redLamp);
+}
+
+/**
+ * Forward-view visible draw calls (thrusters culled behind z=0, Belly_Iris_Hatch culled at z=+2.0, Zone B lazy):
+ *   1. Aether_Hull_Uber       (hull + spear + chair + magPad solid + console static)
+ *   2. Aether_Glass_In        (BackSide shell)
+ *   3. Aether_Glass_Out       (FrontSide shell)
+ *   4. Aether_Console_Scale   (curved throttle scale plates)
+ *   5. Aether_Hud_Screen      (curved 512x256 mobile / 1024x512 desktop HUD)
+ *   6. Aether_Lamp_Assembly   (2x2 lamp atlas: left/right caps, collars, moving indStrip)
+ *   7. Aether_Throttle_Handle (dynamic Y)
+ *   8. Aether_Flight_Stick    (dynamic XY)
+ *   9. Aether_Additive_Glows  (console backlight, lamp halos, joystick ring, magPad disc + aura)
+ * Total forward cockpit draw calls = 9 (<= 10).
+ */
+export function buildAetherObservatory(): AetherObservatoryFullHandle {
   const root = new THREE.Group();
   root.name = 'Aether_Observatory_Root';
   // Align Aether pilot eye (0, 0.14, -2.0) with Browser-Universe cockpit origin (0, 0, 0).
@@ -19,11 +49,20 @@ export function buildAetherObservatory(): AetherObservatoryHandle {
 
   const studioMat = createStudioMetalMaterial();
   const atlasTex = createStaticAtlas();
+  const sharedUber = new UberBatchBuilder();
+  const extraGlows: GlowPartEntry[] = [];
+  const magGlowUniform = { value: 0.92 };
 
-  const hull = buildAetherHull(studioMat, atlasTex);
+  const hull = buildAetherHull(studioMat, atlasTex, sharedUber);
   const thrusters = buildAetherThrusters(studioMat, atlasTex);
-  const spearAndSeat = buildAetherSpearAndSeat(studioMat);
-  const consoleHandle = buildAetherConsole(studioMat, atlasTex);
+  const spearAndSeat = buildAetherSpearAndSeat(
+    studioMat,
+    sharedUber,
+    (geo, kind) => { extraGlows.push({ geo, kind }); },
+    magGlowUniform,
+  );
+  const consoleHandle = buildAetherConsole(studioMat, atlasTex, sharedUber, extraGlows, magGlowUniform);
+  const hullUberMesh = sharedUber.build(studioMat, 'Aether_Hull_Uber');
 
   // Ensure rear-mounted thrusters remain frustum-culled in forward view.
   thrusters.group.traverse((obj) => {
@@ -42,7 +81,8 @@ export function buildAetherObservatory(): AetherObservatoryHandle {
     }
   });
 
-  root.add(hull.group, thrusters.group, spearAndSeat.group, consoleHandle.group);
+  root.add(hullUberMesh, hull.group, thrusters.group, spearAndSeat.group, consoleHandle.group);
+  if (consoleHandle.glowMesh) root.add(consoleHandle.glowMesh);
 
   let zoneB: AetherZoneBHandle | null = null;
   let zoneBVisible = false;
@@ -53,9 +93,14 @@ export function buildAetherObservatory(): AetherObservatoryHandle {
   const sunUniform = studioMat.uniforms.uSunDir.value as THREE.Vector3;
   const lightColorUniform = studioMat.uniforms.uLightColor.value as THREE.Color;
 
-  return {
+  const handle: AetherObservatoryFullHandle = {
     root,
     hudTexture: consoleHandle.hudTexture,
+
+    setEnvironmentFx(starWash: number, cockpitFlash: number, redLamp: number): void {
+      if (disposed) return;
+      setStudioEnvFx(studioMat, starWash, cockpitFlash, redLamp);
+    },
 
     update(
       hud: AetherHudState,
@@ -114,6 +159,7 @@ export function buildAetherObservatory(): AetherObservatoryHandle {
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      hullUberMesh.geometry.dispose();
       hull.dispose();
       thrusters.dispose();
       spearAndSeat.dispose();
@@ -126,4 +172,6 @@ export function buildAetherObservatory(): AetherObservatoryHandle {
       atlasTex.dispose();
     },
   };
+  _envFxMap.set(handle, studioMat);
+  return handle;
 }

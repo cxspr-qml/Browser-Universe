@@ -105,9 +105,13 @@ function createIrisDiscMat(atlasTex: THREE.CanvasTexture): THREE.ShaderMaterial 
   });
 }
 
-export function buildAetherHull(studioMat: THREE.ShaderMaterial, atlasTex: THREE.CanvasTexture): { group: THREE.Group; dispose: () => void } {
+export function buildAetherHull(
+  studioMat: THREE.ShaderMaterial,
+  atlasTex: THREE.CanvasTexture,
+  sharedUber?: UberBatchBuilder,
+): { group: THREE.Group; dispose: () => void } {
   const group = new THREE.Group(); group.name = 'Aether_Hull';
-  const ub = new UberBatchBuilder();
+  const ub = sharedUber ?? new UberBatchBuilder();
   const { fil, prof, arc } = buildFilletProfile();
   const FRAME = 0xd6dae3, CHROME = 0xeef0f5, DARK_TI = 0x3b424d, TRIM_TI = 0x828c9a, RUBBER = 0x111114;
   const WARM_C = 0xecd3aa, PURP_C = 0x6e36da, WINE_C = 0x8c1236;
@@ -161,13 +165,15 @@ export function buildAetherHull(studioMat: THREE.ShaderMaterial, atlasTex: THREE
       ub.add(new THREE.CylinderGeometry(0.0038, 0.0038, 0.0022, 6).translate(bx, isTop ? -0.9422 : -0.9892, bzP), CHROME, 1.0, 0.08, MAT_MODE_RADIAL, 1.0);
     }
   }
-  const hullMesh = ub.build(studioMat, 'Aether_Hull_Uber'); group.add(hullMesh);
+  const ownHullMesh = sharedUber ? null : ub.build(studioMat, 'Aether_Hull_Uber');
+  if (ownHullMesh) group.add(ownHullMesh);
 
   const irisMat = createIrisDiscMat(atlasTex);
   const topIrisGeo = applyAtlasUv(new THREE.CircleGeometry(0.241, 48).rotateX(-PI * 0.5).translate(0, -0.9495, 0), 'irisHatch');
   const botIrisGeo = applyAtlasUv(new THREE.CircleGeometry(0.241, 48).rotateX(PI * 0.5).translate(0, -0.9819, 0), 'irisHatch');
   const irisGeo = mergeGeometries([topIrisGeo, botIrisGeo], false); topIrisGeo.dispose(); botIrisGeo.dispose();
-  const irisMesh = new THREE.Mesh(irisGeo, irisMat); irisMesh.name = 'Belly_Iris_Hatch'; group.add(irisMesh);
+  irisGeo.computeBoundingSphere();
+  const irisMesh = new THREE.Mesh(irisGeo, irisMat); irisMesh.name = 'Belly_Iris_Hatch'; irisMesh.frustumCulled = true; group.add(irisMesh);
 
   // Split BackSide / FrontSide canopy & dome glass shell
   const glassGeo = buildGlassShell(prof);
@@ -181,7 +187,8 @@ export function buildAetherHull(studioMat: THREE.ShaderMaterial, atlasTex: THREE
   return {
     group,
     dispose: (): void => {
-      hullMesh.geometry.dispose(); irisGeo.dispose(); irisMat.dispose();
+      if (ownHullMesh) ownHullMesh.geometry.dispose();
+      irisGeo.dispose(); irisMat.dispose();
       glassGeo.dispose(); glassInMat.dispose(); glassOutMat.dispose();
     },
   };

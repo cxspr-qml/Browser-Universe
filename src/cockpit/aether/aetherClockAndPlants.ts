@@ -217,12 +217,19 @@ export function buildClockAndPlants(uber: UberBatchBuilder, atlasTex: THREE.Canv
   // Recliner Books & 6 Weathered Earth Stickers
   [0x7a4fc0, 0xd9605c].forEach((c, k) => { const bm2 = new THREE.Matrix4().compose(V(0.42, -0.937 + k * 0.037, 1.56), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, k ? 0.25 : -0.1, 0)), V(1, 1, 1)); putU(bm2, new THREE.BoxGeometry(0.12, 0.035, 0.17), c, 0.1, 0.6); putU(bm2, new THREE.BoxGeometry(0.112, 0.024, 0.174), 0xeee6d8, 0, 0.8, 0.008, 0, 0); });
   const oRear = V(0, 0.22, 2.25);
+  const stickerLayout: readonly { yaw: number; y: number; rotZ: number; scale: number }[] = [
+    { yaw: -0.84, y: 0.16, rotZ: -0.11, scale: 0.94 }, { yaw: -0.50, y: 0.24, rotZ: 0.09, scale: 0.90 },
+    { yaw: -0.19, y: 0.27, rotZ: -0.06, scale: 1.08 }, { yaw: 0.15, y: 0.25, rotZ: 0.10, scale: 1.12 },
+    { yaw: 0.53, y: 0.22, rotZ: -0.13, scale: 1.06 }, { yaw: 0.86, y: 0.14, rotZ: 0.08, scale: 0.88 },
+  ];
   [4, 5, 1, 3, 0, 2].forEach((k, n) => {
-    const h = (n - 2.5) * 0.34, d = V(Math.sin(h) * 1.66, 0.19, Math.cos(h) * 1.68).normalize(), hit = oRear.clone().addScaledVector(d, 1 / Math.hypot(d.x / 1.68, d.y / 1.21, d.z / 1.7));
-    const q = V(-hit.x / (1.68 * 1.68), -(hit.y - 0.22) / (1.21 * 1.21), -(hit.z - 2.25) / (1.7 * 1.7)).normalize(), pos = hit.addScaledVector(q, 0.02), sg = new THREE.PlaneGeometry(0.22, 0.155), uv = sg.attributes.uv;
+    const sl = stickerLayout[n], d = V(Math.sin(sl.yaw) * 1.66, sl.y, Math.cos(sl.yaw) * 1.68).normalize();
+    const hit = oRear.clone().addScaledVector(d, 1 / Math.hypot(d.x / 1.68, d.y / 1.21, d.z / 1.7));
+    const q = V(-hit.x / (1.68 * 1.68), -(hit.y - 0.22) / (1.21 * 1.21), -(hit.z - 2.25) / (1.7 * 1.7)).normalize(), pos = hit.addScaledVector(q, 0.02);
+    const sg = new THREE.PlaneGeometry(0.22 * sl.scale, 0.155 * sl.scale), uv = sg.attributes.uv;
     const u0 = ((k % 3) * 170 + 4) / 1024, u1 = u0 + 162 / 1024, sy = Math.floor(k / 3) * 256 + 44, v0 = 1 - (sy + 114) / 1024, v1 = 1 - sy / 1024;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
-    atlasGeos.push(prep(sg, new THREE.Matrix4().lookAt(pos.clone().add(q), pos, V(0, 1, 0)).setPosition(pos).multiply(new THREE.Matrix4().makeRotationZ(n % 2 ? 0.12 : -0.09)), true));
+    atlasGeos.push(prep(sg, new THREE.Matrix4().lookAt(pos.clone().add(q), pos, V(0, 1, 0)).setPosition(pos).multiply(new THREE.Matrix4().makeRotationZ(sl.rotZ)), true));
   });
 
   const atlasMat = new THREE.MeshBasicMaterial({ map: atlasTex, side: THREE.DoubleSide, toneMapped: false });

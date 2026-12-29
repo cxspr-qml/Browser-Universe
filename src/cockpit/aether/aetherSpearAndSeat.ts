@@ -88,10 +88,13 @@ function makeSlabGeo(pts: readonly number[], depth: number, bev: number): THREE.
 
 export function buildAetherSpearAndSeat(
   studioMat: THREE.ShaderMaterial,
+  sharedUber?: UberBatchBuilder,
+  onGlowPart?: (geo: THREE.BufferGeometry, kind: number) => void,
+  magGlowUniform?: { value: number },
 ): { group: THREE.Group; update: (elapsed: number, engineGlow: number) => void; dispose: () => void } {
   const group = new THREE.Group();
   group.name = 'Aether_Spear_And_Seat';
-  const ub = new UberBatchBuilder();
+  const ub = sharedUber ?? new UberBatchBuilder();
 
   const CHROME = 0xeef0f5;
   const FRAME = 0xd6dae3;
@@ -186,38 +189,31 @@ export function buildAetherSpearAndSeat(
   addLocal(ub, new THREE.TorusGeometry(0.152, 0.005, 6, 32), 0x8cd8ff, 0.0, 0.2, MAT_MODE_EMISSIVE, mpM, 0, 0.023, 0, PI * 0.5);
   addLocal(ub, new THREE.TorusGeometry(0.072, 0.004, 6, 24), 0xd2f2ff, 0.0, 0.2, MAT_MODE_EMISSIVE, mpM, 0, 0.024, 0, PI * 0.5);
 
-  const solidMesh = ub.build(studioMat, 'Aether_Spear_And_Seat_Uber');
-  group.add(solidMesh);
+  const ownSolidMesh = sharedUber ? null : ub.build(studioMat, 'Aether_Spear_And_Seat_Uber');
+  if (ownSolidMesh) group.add(ownSolidMesh);
 
-  // Zero-texture additive magPad glow disc + upward aura cylinder
-  const glowUniform = { value: 0.92 };
-  const discMat = new THREE.ShaderMaterial({
-    uniforms: { uGlow: glowUniform },
-    vertexShader: MAG_PAD_VERT,
-    fragmentShader: MAG_PAD_DISC_FRAG,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-  });
-  const auraMat = new THREE.ShaderMaterial({
-    uniforms: { uGlow: glowUniform },
-    vertexShader: MAG_PAD_VERT,
-    fragmentShader: MAG_PAD_AURA_FRAG,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-  });
-  const discGeo = new THREE.CircleGeometry(0.34, 36).rotateX(-PI * 0.5);
-  const discMesh = new THREE.Mesh(discGeo, discMat);
-  discMesh.position.set(0, -0.879, -2.25);
-  discMesh.renderOrder = 3;
-  const auraGeo = new THREE.CylinderGeometry(0.19, 0.24, 0.065, 28, 1, true);
-  const auraMesh = new THREE.Mesh(auraGeo, auraMat);
-  auraMesh.position.set(0, -0.849, -2.25);
-  auraMesh.renderOrder = 3;
-  group.add(discMesh, auraMesh);
+  // Zero-texture additive magPad glow disc + upward aura cylinder (batched into root glow mesh when onGlowPart is passed).
+  const glowUniform = magGlowUniform ?? { value: 0.92 };
+  const discGeo = new THREE.CircleGeometry(0.34, 36).rotateX(-PI * 0.5).translate(0, -0.879, -2.25);
+  const auraGeo = new THREE.CylinderGeometry(0.19, 0.24, 0.065, 28, 1, true).translate(0, -0.849, -2.25);
+  let discMat: THREE.ShaderMaterial | null = null;
+  let auraMat: THREE.ShaderMaterial | null = null;
+  if (onGlowPart) {
+    onGlowPart(discGeo, 4);
+    onGlowPart(auraGeo, 5);
+  } else {
+    discMat = new THREE.ShaderMaterial({
+      uniforms: { uGlow: glowUniform }, vertexShader: MAG_PAD_VERT, fragmentShader: MAG_PAD_DISC_FRAG,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    });
+    auraMat = new THREE.ShaderMaterial({
+      uniforms: { uGlow: glowUniform }, vertexShader: MAG_PAD_VERT, fragmentShader: MAG_PAD_AURA_FRAG,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    });
+    const discMesh = new THREE.Mesh(discGeo, discMat); discMesh.renderOrder = 3;
+    const auraMesh = new THREE.Mesh(auraGeo, auraMat); auraMesh.renderOrder = 3;
+    group.add(discMesh, auraMesh);
+  }
 
   return {
     group,
@@ -225,11 +221,10 @@ export function buildAetherSpearAndSeat(
       glowUniform.value = 0.78 + 0.14 * Math.sin(elapsed * 2.4) + engineGlow * 0.22;
     },
     dispose: (): void => {
-      solidMesh.geometry.dispose();
-      discGeo.dispose();
-      auraGeo.dispose();
-      discMat.dispose();
-      auraMat.dispose();
+      if (ownSolidMesh) ownSolidMesh.geometry.dispose();
+      if (!onGlowPart) { discGeo.dispose(); auraGeo.dispose(); }
+      if (discMat) discMat.dispose();
+      if (auraMat) auraMat.dispose();
     },
   };
 }

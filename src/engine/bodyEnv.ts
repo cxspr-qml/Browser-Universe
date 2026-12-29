@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { CdlodTerrain } from '../render/cdlodTerrain';
 import { compressWorldToCamera, type CompressedPoint } from '../render/horizonCompress';
 import { StormDiveRenderer } from '../render/stormDive';
+import { computeEclipseDimming } from '../sim/eclipseMath';
 import { createPhaseResult, evalSurfacePhase, type PhaseResult } from '../sim/surfacePhase';
 import type { PlanetBody, StarSystem, SurfacePhase, Vec3d } from '../types/space';
 
 const BH_LIGHT_FALLBACK: [number, number, number] = [1.0, 0.78, 0.48];
+const SOLID_TERRAIN_ALT_RATIO = 0.85;
 
 export class BodyEnv {
   readonly stormDive: StormDiveRenderer;
@@ -17,6 +19,8 @@ export class BodyEnv {
   private readonly cp: CompressedPoint = { rx: 0, ry: 0, rz: 0, trueDist: 1, renderDist: 1, scale: 1 };
   private readonly upDir = new THREE.Vector3(0, 1, 0);
   private readonly sunDir = new THREE.Vector3(0, 0, -1);
+  private readonly effStarCol: [number, number, number] = [1, 1, 1];
+  private nearestBody: PlanetBody | null = null;
   private disposed = false;
 
   constructor(isMobile: boolean) {
@@ -25,6 +29,7 @@ export class BodyEnv {
   }
 
   private hide(dt: number, elapsed: number, camQuat: THREE.Quaternion, starDir: THREE.Vector3, starCol: [number, number, number]): void {
+    this.nearestBody = null;
     this.phase.phase = 'orbit';
     this.phase.depth01 = 0;
     this.phase.atmo01 = 0;
@@ -83,6 +88,7 @@ export class BodyEnv {
       return;
     }
 
+    this.nearestBody = nearest;
     const altClamped = Math.max(0, bestAlt);
     evalSurfacePhase(nearest.kind, nearest.biome, altClamped, nearest.radius, this.phase);
 
@@ -91,9 +97,11 @@ export class BodyEnv {
 
     // Derive body-to-star direction so terrain/storm lighting matches SystemRenderer's terminator.
     let effCol = starCol;
+    let hasStarPos = false;
     if (sys.stars.length > 0) {
       sys.stars[0].getPosition(simTime, this.wpStar);
       effCol = sys.stars[0].lightColor;
+      hasStarPos = true;
       const sx = this.wpStar.x - bestBx;
       const sy = this.wpStar.y - bestBy;
       const sz = this.wpStar.z - bestBz;
@@ -103,6 +111,7 @@ export class BodyEnv {
     } else if (sys.blackHole) {
       sys.blackHole.getPosition(simTime, this.wpStar);
       effCol = BH_LIGHT_FALLBACK;
+      hasStarPos = true;
       const sx = this.wpStar.x - bestBx;
       const sy = this.wpStar.y - bestBy;
       const sz = this.wpStar.z - bestBz;
@@ -112,6 +121,25 @@ export class BodyEnv {
     } else {
       this.sunDir.copy(starDir);
     }
+
+    // Disable CDLOD completely during gas/ice giant dives to eliminate seam lines and save vertices.
+    const terrainEnabled = !this.phase.isGasDive;
+    let eclipseMul = 1;
+    if (terrainEnabled && hasStarPos && nearest.moons.length > 0 && altClamped < nearest.radius * SOLID_TERRAIN_ALT_RATIO) {
+      eclipseMul = computeEclipseDimming(
+        camX,
+        camY,
+        camZ,
+        this.wpStar.x,
+        this.wpStar.y,
+        this.wpStar.z,
+        nearest.moons,
+        simTime
+      );
+    }
+    this.effStarCol[0] = effCol[0] * eclipseMul;
+    this.effStarCol[1] = effCol[1] * eclipseMul;
+    this.effStarCol[2] = effCol[2] * eclipseMul;
 
     compressWorldToCamera(bestBx, bestBy, bestBz, camX, camY, camZ, this.cp);
     this.stormDive.update(dt, elapsed, this.phase, nearest, camQuat, this.sunDir, this.upDir, onThunder);
@@ -125,11 +153,15 @@ export class BodyEnv {
       bestBz,
       this.cp.scale,
       this.sunDir,
-      effCol,
+      this.effStarCol,
       elapsed,
       this.stormDive.flashVecs,
-      true
+      terrainEnabled
     );
+  }
+
+  getNearestBody(): PlanetBody | null {
+    return this.nearestBody;
   }
 
   getActiveNodes(): number {
@@ -147,6 +179,7 @@ export class BodyEnv {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.nearestBody = null;
     this.stormDive.dispose();
     this.terrain.dispose();
   }

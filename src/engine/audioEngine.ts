@@ -18,6 +18,7 @@ export class AudioEngine {
   private lastSurge = false;
   private lastAsteroidImpactTime = -1;
   private lastMicroImpactTime = -1;
+  private lastThunderTime = -10;
   private disposed = false;
 
   unlock(): void {
@@ -204,6 +205,50 @@ export class AudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.024);
     src.connect(bp); bp.connect(gain); gain.connect(master);
     src.start(now, (now * 0.43) % 0.8); src.stop(now + 0.04);
+  }
+
+  playThunder(delayS: number, intensity: number): void {
+    const ctx = this.ctx; const master = this.masterGain; const buffer = this.noiseBuffer;
+    if (!ctx || !master || !buffer || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    if (now - this.lastThunderTime < 1.2) return;
+    this.lastThunderTime = now;
+
+    const d = Number.isFinite(delayS) ? Math.max(0, Math.min(4.0, delayS)) : 0;
+    const amp = Number.isFinite(intensity) ? Math.max(0.1, Math.min(1.0, intensity)) : 0.5;
+    const t0 = now + d;
+    const offset = (((now * 0.37) % 0.8) + 0.8) % 0.8;
+
+    // Lowpass rumble sweep (180 -> 42 Hz) reusing shared 1s noise buffer.
+    const rumbleDur = 1.8 + amp * 1.1;
+    const rumbleSrc = ctx.createBufferSource();
+    rumbleSrc.buffer = buffer; rumbleSrc.loop = true;
+    const rumbleLp = ctx.createBiquadFilter();
+    rumbleLp.type = 'lowpass'; rumbleLp.Q.setValueAtTime(1.1, t0);
+    rumbleLp.frequency.setValueAtTime(180, t0);
+    rumbleLp.frequency.exponentialRampToValueAtTime(42, t0 + rumbleDur);
+    const rumbleGain = ctx.createGain();
+    rumbleGain.gain.setValueAtTime(0.0005, t0);
+    rumbleGain.gain.linearRampToValueAtTime(0.32 * amp, t0 + 0.08);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.0005, t0 + rumbleDur);
+    rumbleSrc.connect(rumbleLp); rumbleLp.connect(rumbleGain); rumbleGain.connect(master);
+    rumbleSrc.start(t0, offset); rumbleSrc.stop(t0 + rumbleDur + 0.06);
+
+    // Soft rolling crackle tail scaled by storm flash intensity.
+    const tailDur = 1.2 + amp * 0.9;
+    const crackleSrc = ctx.createBufferSource();
+    crackleSrc.buffer = buffer; crackleSrc.loop = true;
+    const crackleBp = ctx.createBiquadFilter();
+    crackleBp.type = 'bandpass'; crackleBp.Q.setValueAtTime(0.8, t0);
+    crackleBp.frequency.setValueAtTime(720, t0);
+    crackleBp.frequency.exponentialRampToValueAtTime(190, t0 + tailDur);
+    const crackleGain = ctx.createGain();
+    crackleGain.gain.setValueAtTime(0.0005, t0);
+    crackleGain.gain.linearRampToValueAtTime(0.11 * amp, t0 + 0.045);
+    crackleGain.gain.linearRampToValueAtTime(0.055 * amp, t0 + 0.35);
+    crackleGain.gain.exponentialRampToValueAtTime(0.0005, t0 + tailDur);
+    crackleSrc.connect(crackleBp); crackleBp.connect(crackleGain); crackleGain.connect(master);
+    crackleSrc.start(t0, (offset + 0.31) % 0.8); crackleSrc.stop(t0 + tailDur + 0.06);
   }
 
   update(throttle: number, engineOn: boolean, gravG: number, surgeActive: boolean): void {

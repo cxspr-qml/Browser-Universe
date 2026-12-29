@@ -72,8 +72,11 @@ export const THROTTLE_DETENTS = [0, 0.1, 0.25, 0.35, 0.5, 0.75, 0.99] as const;
 
 export const LANDING_CAPTURE_RATIO = 0.38;
 export const LANDING_APPROACH_THROTTLE = 0.25;
-export const LANDING_PARK_THROTTLE = 0.02;
+export const LANDING_PARK_THROTTLE = 0.03;
 export const LANDING_PARK_FRICTION = 8.0;
+export const V_WELL_BASE = 240;
+export const V_WELL_SLOPE = 0.50;
+export const V_WELL_CAP = 60606;
 export const SURFACE_CLEARANCE_U = 2.6;
 export const GAS_DIVE_FLOOR_RATIO = 0.045;
 // Exact GR escape cutoff where radial escape velocity equals 0.99c.

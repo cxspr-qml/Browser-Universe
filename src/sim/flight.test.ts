@@ -80,11 +80,11 @@ test('asymmetric accel reaches 0.90c under 2.5s and relativistic braking takes 3
   brakeShip.speed = CRUISE_MAX; brakeShip.relSpeed = CRUISE_MAX; brakeShip.beta = 0.99;
   const slow: ControlInput = { stickX: 0, stickY: 0, engineOn: true, throttle: 0.25, surgeTrigger: false };
   let tBrake = 0;
-  while (brakeShip.beta > 0.26 && tBrake < 12) {
+  while (brakeShip.beta > 0.05 && tBrake < 12) {
     stepFlightPhysics(brakeShip, slow, sys, tBrake, dt);
     tBrake += dt;
   }
-  assert.ok(tBrake >= 3.5 && tBrake <= 5.5, `0.99c->0.26c braking took ${tBrake.toFixed(2)}s`);
+  assert.ok(tBrake >= 3.5 && tBrake <= 5.5, `0.99c->0.05c braking took ${tBrake.toFixed(2)}s`);
   assert.ok(tBrake > tTo90, `braking ${tBrake.toFixed(2)}s should feel weightier than accel ${tTo90.toFixed(2)}s`);
 
   // Verify solid planet contact enforces biomeHeight + SURFACE_CLEARANCE_U without bounce.

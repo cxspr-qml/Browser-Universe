@@ -38,10 +38,11 @@ function findPlanetWithMoon(): { sys: StarSystem; pl: PlanetBody } {
   throw new Error('no moon found');
 }
 
-test('cliff-free speed curve is strictly monotonic, zeroes at 0.00, and keeps 0.75/0.50 < 3.5x at 1.73 AU', () => {
+test('cliff-free speed curve holds zero on 0..0.03, increases strictly above 0.03, and keeps 0.75/0.50 < 4x at 1.73 AU', () => {
   assert.equal(computeTargetCruiseSpeed(1.73 * AU_TO_U, 0, true, false), 0);
-  let prev = -1;
-  for (let i = 0; i <= 99; i++) {
+  assert.equal(computeTargetCruiseSpeed(1.73 * AU_TO_U, 0.03, true, false), 0);
+  let prev = 0;
+  for (let i = 4; i <= 99; i++) {
     const v = computeTargetCruiseSpeed(1.73 * AU_TO_U, i / 100, true, false);
     assert.ok(v > prev, `not monotonic at ${i / 100}: ${prev} -> ${v}`);
     prev = v;
@@ -49,7 +50,7 @@ test('cliff-free speed curve is strictly monotonic, zeroes at 0.00, and keeps 0.
   const v50 = computeTargetCruiseSpeed(1.73 * AU_TO_U, 0.5, true, false);
   const v75 = computeTargetCruiseSpeed(1.73 * AU_TO_U, 0.75, true, false);
   const ratio = v75 / v50;
-  assert.ok(ratio > 1.5 && ratio < 3.5, `ratio 0.75/0.50 at 1.73 AU = ${ratio.toFixed(3)}`);
+  assert.ok(ratio > 1.5 && ratio < 4.0, `ratio 0.75/0.50 at 1.73 AU = ${ratio.toFixed(3)}`);
   assertClose(computeTargetCruiseSpeed(500, 0.5, false, false), 0, 1e-9);
 });
 

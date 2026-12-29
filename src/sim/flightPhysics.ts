@@ -1,6 +1,6 @@
 import type { ControlInput, OrbitalBody, ShipState, StarSystem, Vec3d } from '../types/space';
 import {
-  BH_LOCK_RATIO, CRUISE_MAX, SOI_BLEND_INNER, SOI_ORBIT_MULT, SOI_RADIUS_MULT,
+  BH_LOCK_RATIO, CRUISE_MAX, LANDING_PARK_THROTTLE, SOI_BLEND_INNER, SOI_ORBIT_MULT, SOI_RADIUS_MULT,
   STAR_FLOOR_GIANT_U, STAR_FLOOR_U, SURFACE_CLEARANCE_U, SURGE_COOLDOWN_S,
   SURGE_DURATION_S, SURGE_IMPULSE_U,
 } from './constants';
@@ -163,7 +163,8 @@ export function stepFlightPhysics(
   const alt = Number.isFinite(nearestSurf) ? Math.max(0, nearestSurf) : 0;
   const targetSpd = computeTargetCruiseSpeed(alt, rawThrottle, state.engineOn, state.cushionActive || inCapture);
   state.targetSpeed = targetSpd;
-  state.throttleBlend += ((surging ? 1 : (state.engineOn ? rawThrottle / 0.99 : 0)) - state.throttleBlend) * (1 - Math.exp(-5.0 * dt));
+  const zeroHold = state.engineOn && !surging && rawThrottle <= LANDING_PARK_THROTTLE;
+  state.throttleBlend += ((surging ? 1 : (state.engineOn && !zeroHold ? rawThrottle / 0.99 : 0)) - state.throttleBlend) * (1 - Math.exp(-5.0 * dt));
 
   let tx = fwdX * targetSpd, ty = fwdY * targetSpd, tz = fwdZ * targetSpd;
   if (horizonLocked && !surging) {
@@ -174,10 +175,11 @@ export function stepFlightPhysics(
   _velTmp.x = state.velX; _velTmp.y = state.velY; _velTmp.z = state.velZ;
   const capFlags = inCapture ? applyCaptureThrustModel(_cand, state.engineOn, rawThrottle, surging, _stick.y, gx, gy, gz, _velTmp, dt, _adjG) : 0;
   const parkActive = (capFlags & CAPTURE_PARK) !== 0, hoverActive = (capFlags & CAPTURE_HOVER) !== 0, vtolActive = (capFlags & CAPTURE_VTOL) !== 0;
-  if (parkActive) { tx = 0; ty = 0; tz = 0; }
+  if (parkActive || zeroHold) { tx = 0; ty = 0; tz = 0; }
   const effGx = inCapture ? _adjG.x : gx, effGy = inCapture ? _adjG.y : gy, effGz = inCapture ? _adjG.z : gz;
 
-  const dragRate = computeDragRate(state.engineOn && !parkActive, surging, targetSpd, Math.hypot(_velTmp.x, _velTmp.y, _velTmp.z));
+  const baseDragRate = computeDragRate(state.engineOn && !parkActive, surging, targetSpd, Math.hypot(_velTmp.x, _velTmp.y, _velTmp.z));
+  const dragRate = zeroHold ? Math.max(baseDragRate, 2.8) : baseDragRate;
   const damp = Math.exp(-dragRate * dt), gain = (state.engineOn && !parkActive) ? 1 - damp : 0, gScale = surging ? 0.15 : 1.0;
   state.velX = _velTmp.x * damp + tx * gain + effGx * gScale * dt;
   state.velY = _velTmp.y * damp + ty * gain + effGy * gScale * dt;

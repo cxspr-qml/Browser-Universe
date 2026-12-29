@@ -1,7 +1,8 @@
 import type { ShipState, StarSystem } from '../types/space';
 import {
   ACCEL_RATE, CRUISE_BASE, CRUISE_MAX, CRUISE_SLOPE, DECEL_RATE_LOW, DECEL_REL_INERTIA,
-  STAR_FLOOR_GIANT_U, STAR_FLOOR_U,
+  LANDING_PARK_THROTTLE, LEVER_T_MAX, LEVER_T_MID, LEVER_U_MID,
+  STAR_FLOOR_GIANT_U, STAR_FLOOR_U, V_WELL_BASE, V_WELL_CAP, V_WELL_SLOPE,
 } from './constants';
 import { writeHorizonQuaternion } from './math';
 
@@ -22,20 +23,32 @@ export const MAX_LEAD_PITCH_RAD = (5.0 * Math.PI) / 180;
 export const YAW_RATE = 1.25;
 export const PITCH_RATE = 1.05;
 
+export function rawThrottleToU(rawThrottle: number): number {
+  const c = Number.isFinite(rawThrottle) ? Math.max(0, Math.min(LEVER_T_MAX, rawThrottle)) : 0;
+  if (c <= LEVER_T_MID) return (c / LEVER_T_MID) * LEVER_U_MID;
+  return LEVER_U_MID + ((c - LEVER_T_MID) / (LEVER_T_MAX - LEVER_T_MID)) * (1 - LEVER_U_MID);
+}
+
 export function computeAdaptiveCruiseSpeed(targetDist: number): number {
   const d = Number.isFinite(targetDist) ? Math.max(0, targetDist) : 0;
   return Math.min(CRUISE_MAX, Math.max(CRUISE_BASE, CRUISE_BASE + CRUISE_SLOPE * d));
 }
 
 export function computeTargetCruiseSpeed(
-  alt: number, rawThrottle: number, engineOn: boolean, cushionActive: boolean
+  alt: number, rawThrottle: number, engineOn: boolean, _cushionActive?: boolean
 ): number {
-  if (!engineOn) return 0;
-  const baseCruise = computeAdaptiveCruiseSpeed(alt);
-  const w = Math.max(0, Math.min(1, rawThrottle / 0.99));
-  // Keep altitude-gated cruise while on a surface floor so lift-off remains gentle.
-  if (cushionActive) return baseCruise * w;
-  return baseCruise * w + (CRUISE_MAX - baseCruise) * (w * w * w);
+  if (!engineOn || !Number.isFinite(rawThrottle) || rawThrottle <= LANDING_PARK_THROTTLE) return 0;
+  const u = rawThrottleToU(rawThrottle);
+  if (u <= 0.03) return 0;
+  const safeAlt = Number.isFinite(alt) ? Math.max(0, alt) : 0;
+  // Cap gravity-well speed near ~0.10c so the bottom 65% of lever travel stays altitude-aware.
+  const vWell = Math.min(V_WELL_CAP, V_WELL_BASE + V_WELL_SLOPE * safeAlt);
+  if (u <= LEVER_U_MID) {
+    const s = (u - 0.03) / (LEVER_U_MID - 0.03);
+    return vWell * s * s;
+  }
+  const r = (u - LEVER_U_MID) / (1 - LEVER_U_MID);
+  return vWell + (CRUISE_MAX - vWell) * Math.pow(r, 1.8);
 }
 
 export function computeDragRate(

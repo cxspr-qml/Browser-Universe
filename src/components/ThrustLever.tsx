@@ -1,22 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, Ref } from 'react';
 import type { InputController } from '../engine/InputController';
-import { LEVER_T_MAX, LEVER_T_MID, LEVER_U_MID, THROTTLE_DETENTS } from '../sim/constants';
+import { LANDING_PARK_THROTTLE, LEVER_T_MAX, LEVER_T_MID, LEVER_U_MID, THROTTLE_DETENTS } from '../sim/constants';
+import { computeTargetCruiseSpeed, rawThrottleToU } from '../sim/flightMetrics';
+import { formatSpeedInstant } from '../sim/speedUnits';
+
+export interface ThrustLeverHandle {
+  setCommandedSpeed: (text: string) => void;
+}
 
 export interface ThrustLeverProps {
   input: InputController | null;
   onAudioUnlock?: () => void;
+  ref?: Ref<ThrustLeverHandle>;
 }
 
 const COMPACT_LABELS = new Set<number>([0, 0.25, 0.5, 0.75, 0.99]);
 const FILL_LOW = 'linear-gradient(to top,#0ea5e9,#3ce3f0)';
-const FILL_MID = 'linear-gradient(to top,#0ea5e9,#38bdf8,#67e8f9)';
+const FILL_MID = 'linear-gradient(to top,#0ea5e9,#38bdf8,#fbbf24)';
 const FILL_MAX = 'linear-gradient(to top,#38bdf8,#f59e0b,#fef08a)';
 
 export function throttleToU(t: number): number {
-  const c = Number.isFinite(t) ? Math.max(0, Math.min(LEVER_T_MAX, t)) : 0;
-  if (c <= LEVER_T_MID) return (c / LEVER_T_MID) * LEVER_U_MID;
-  return LEVER_U_MID + ((c - LEVER_T_MID) / (LEVER_T_MAX - LEVER_T_MID)) * (1 - LEVER_U_MID);
+  return rawThrottleToU(t);
 }
 
 export function uToThrottle(u: number): number {
@@ -40,8 +45,12 @@ export function applyMagneticDetent(t: number, isRelease: boolean): number {
   const c = Number.isFinite(t) ? Math.max(0, Math.min(LEVER_T_MAX, t)) : 0;
   const idx = nearestDetentIndex(c);
   const detent = THROTTLE_DETENTS[idx];
-  const isEnd = idx === 0 || idx === THROTTLE_DETENTS.length - 1;
-  const radius = isRelease ? (isEnd ? 0.040 : 0.030) : (isEnd ? 0.025 : 0.015);
+  // Avoid fighting subtle drags through 0.02..0.05; snap <= 0.03 cleanly to zero-point hold on release.
+  const radius = idx === 0
+    ? (isRelease ? LANDING_PARK_THROTTLE : 0.008)
+    : idx === THROTTLE_DETENTS.length - 1
+      ? (isRelease ? 0.040 : 0.025)
+      : (isRelease ? 0.030 : 0.015);
   return Math.abs(c - detent) <= radius ? detent : c;
 }
 
@@ -56,7 +65,7 @@ function safeRelease(el: HTMLElement, id: number): void {
   } catch { /* already released */ }
 }
 
-export function ThrustLever({ input, onAudioUnlock }: ThrustLeverProps) {
+export function ThrustLever({ input, onAudioUnlock, ref }: ThrustLeverProps) {
   const [throttle, setThrottle] = useState(0);
   const [detentIdx, setDetentIdx] = useState(0);
   const inputRef = useRef<InputController | null>(input);
@@ -71,10 +80,22 @@ export function ThrustLever({ input, onAudioUnlock }: ThrustLeverProps) {
   const rawThrottleRef = useRef(0);
   const activeIdxRef = useRef(0);
   const trackBoundsRef = useRef({ bottom: 0, height: 100 });
+  const hasExternalCmdRef = useRef(false);
+  const lastCmdTextRef = useRef('0 m/s');
+
+  useImperativeHandle(ref, () => ({
+    setCommandedSpeed(text: string): void {
+      hasExternalCmdRef.current = true;
+      if (text === lastCmdTextRef.current) return;
+      lastCmdTextRef.current = text;
+      if (readoutRef.current) readoutRef.current.textContent = text;
+    },
+  }), []);
 
   const paintDom = useCallback((t: number, heightPx: number) => {
     const u = throttleToU(t);
     const atMax = t >= 0.985;
+    const atHold = t <= LANDING_PARK_THROTTLE;
     const idx = nearestDetentIndex(t);
     const yPx = -u * Math.max(1, heightPx);
     if (fillRef.current) {
@@ -82,10 +103,16 @@ export function ThrustLever({ input, onAudioUnlock }: ThrustLeverProps) {
       fillRef.current.style.background = atMax ? FILL_MAX : t >= LEVER_T_MID ? FILL_MID : FILL_LOW;
     }
     if (thumbRef.current) thumbRef.current.style.transform = `translate3d(-50%,${yPx.toFixed(2)}px,0px)`;
-    if (thumbLedRef.current) thumbLedRef.current.style.backgroundColor = atMax ? '#fcd34d' : '#3ce3f0';
+    if (thumbLedRef.current) thumbLedRef.current.style.backgroundColor = atMax ? '#fcd34d' : t >= LEVER_T_MID ? '#fbbf24' : '#3ce3f0';
     if (readoutRef.current) {
-      readoutRef.current.textContent = `${t.toFixed(2)}c`;
-      readoutRef.current.style.color = atMax ? '#fde68a' : '#7dd3fc';
+      if (!hasExternalCmdRef.current) {
+        const localText = formatSpeedInstant(computeTargetCruiseSpeed(0, t, true, false));
+        if (localText !== lastCmdTextRef.current) {
+          lastCmdTextRef.current = localText;
+          readoutRef.current.textContent = localText;
+        }
+      }
+      readoutRef.current.style.color = atMax ? '#fde68a' : atHold ? '#94a3b8' : t >= LEVER_T_MID ? '#fcd34d' : '#7dd3fc';
     }
     sliderRef.current?.setAttribute('aria-valuenow', t.toFixed(2));
     if (idx !== activeIdxRef.current) {
@@ -94,7 +121,7 @@ export function ThrustLever({ input, onAudioUnlock }: ThrustLeverProps) {
       activeIdxRef.current = idx;
     }
     const curEl = tickRefs.current[idx];
-    if (curEl) curEl.style.color = atMax ? '#fde68a' : '#3ce3f0';
+    if (curEl) curEl.style.color = atMax ? '#fde68a' : t >= LEVER_T_MID ? '#fcd34d' : '#3ce3f0';
   }, []);
 
   useEffect(() => {
@@ -212,13 +239,13 @@ export function ThrustLever({ input, onAudioUnlock }: ThrustLeverProps) {
       onLostPointerCapture={(e) => finishDrag(null, e.pointerId, false)}
       className="pointer-events-auto relative flex h-[138px] w-[78px] touch-none select-none flex-col rounded-md border border-slate-500/60 bg-gradient-to-b from-slate-800/85 via-slate-900/92 to-slate-950/95 px-1.5 pb-2 pt-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_6px_18px_rgba(0,0,0,0.65)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 min-[420px]:w-[90px] sm:h-[156px] sm:w-[102px]"
     >
-      <div className="mb-1 flex h-3.5 items-center justify-between border-b border-slate-700/60 px-0.5 font-mono text-[7.5px] leading-none tracking-wider min-[420px]:text-[8px]">
-        <span className="text-slate-400/85">THR</span>
-        <span ref={readoutRef} className="tabular-nums font-bold text-sky-300">{throttle.toFixed(2)}c</span>
+      <div className="mb-1 flex h-3.5 items-center justify-between gap-1 border-b border-slate-700/60 px-0.5 font-mono text-[6.5px] leading-none tracking-wide min-[420px]:text-[7.5px]">
+        <span className="shrink-0 text-slate-400/85">THR</span>
+        <span ref={readoutRef} className="truncate whitespace-nowrap tabular-nums font-bold text-slate-400">0 m/s</span>
       </div>
       <div className="relative flex min-h-0 flex-1 items-stretch py-1">
         <div ref={trackRef} className="relative ml-2 h-full w-3 rounded-sm border border-slate-700/80 bg-[#05080f] shadow-[inset_0_2px_6px_rgba(0,0,0,0.9)] min-[420px]:w-4">
-          <div aria-hidden="true" className="pointer-events-none absolute -left-0.5 -right-0.5 h-[1px] bg-slate-400/55" style={{ bottom: `${LEVER_U_MID * 100}%` }} />
+          <div aria-hidden="true" className="pointer-events-none absolute -left-1 -right-1 h-[1.5px] bg-amber-300/75 shadow-[0_0_4px_rgba(251,191,36,0.45)]" style={{ bottom: `${LEVER_U_MID * 100}%` }} />
           <div ref={fillRef} aria-hidden="true"
             className="absolute inset-x-[2px] inset-y-0 origin-bottom rounded-b-sm will-change-transform min-[420px]:inset-x-[3px]"
             style={{ transform: `scaleY(${initU.toFixed(4)})`, background: atMax ? FILL_MAX : FILL_LOW }} />
@@ -232,16 +259,22 @@ export function ThrustLever({ input, onAudioUnlock }: ThrustLeverProps) {
           {THROTTLE_DETENTS.map((d, i) => {
             const pct = throttleToU(d) * 100;
             const showCompact = COMPACT_LABELS.has(d);
+            const isRelGate = d === LEVER_T_MID;
             return (
               <div key={d} className="absolute inset-x-0 flex translate-y-1/2 items-center gap-0.5" style={{ bottom: `${pct.toFixed(2)}%` }}>
-                <span className={`block h-[1px] shrink-0 ${showCompact ? 'w-1.5 bg-slate-400/65' : 'w-1 bg-slate-500/45'}`} />
+                <span className={`block shrink-0 ${isRelGate ? 'h-[1.5px] w-2 bg-amber-300/80' : showCompact ? 'h-[1px] w-1.5 bg-slate-400/65' : 'h-[1px] w-1 bg-slate-500/45'}`} />
                 <span
                   ref={(el) => { tickRefs.current[i] = el; }}
                   className={showCompact ? 'inline tabular-nums' : 'hidden tabular-nums min-[420px]:inline'}
-                  style={{ color: i === detentIdx ? (atMax ? '#fde68a' : '#3ce3f0') : 'rgba(148,163,184,0.75)' }}
+                  style={{ color: i === detentIdx ? (atMax ? '#fde68a' : d >= LEVER_T_MID ? '#fcd34d' : '#3ce3f0') : 'rgba(148,163,184,0.75)' }}
                 >
                   {d.toFixed(2)}
                 </span>
+                {isRelGate && (
+                  <span className="pointer-events-none absolute left-2 top-full mt-[1px] text-[5.5px] font-semibold tracking-wider text-amber-300/80 min-[420px]:text-[6px]">
+                    0.10c REL
+                  </span>
+                )}
               </div>
             );
           })}

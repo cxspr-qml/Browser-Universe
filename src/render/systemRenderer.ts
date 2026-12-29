@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AnalyticStarQuad } from '../shaders/analyticStar';
 import { createGranulationTexture } from '../shaders/granulationTex';
+import { StarProminences } from '../shaders/starProminences';
 import { BELT_MAX_DESKTOP, BELT_MAX_MOBILE } from '../sim/constants';
 import { smoothstep } from '../sim/math';
 import type { StarSystem, Vec3d } from '../types/space';
@@ -31,11 +32,12 @@ export class SystemRenderer {
   private readonly asteroidGeo = createAsteroidGeometry();
   private readonly asteroidMat = createAsteroidMaterial(new THREE.Vector3(0, 1, 0));
   private readonly glints = new PlanetGlints();
+  private readonly prominences = new StarProminences();
   private nearIsHighEnd = false; private granTex: THREE.DataTexture | null = null;
   private system: StarSystem | null = null; private starNodes: StarNode[] = []; private planetNodes: PlanetNode[] = [];
   private bhGroup: THREE.Group | null = null; private bhDiscMat: THREE.ShaderMaterial | null = null; private belt: FrostBelt | null = null;
   private disposables: { dispose: () => void }[] = []; private activeNearMesh: THREE.Mesh | null = null;
-  private exposure = 1.0; private veilStrength = 0.25; private magLimit = 6.5; private nearestStarHR = 999;
+  private exposure = 1.0; private veilStrength = 0.25; private magLimit = 6.5; private nearestStarHR = 999; private promStarIdx = -1;
   private readonly cp: CompressedPoint = { rx: 0, ry: 0, rz: 0, trueDist: 1, renderDist: 1, scale: 1 };
   private readonly wpA: Vec3d = { x: 0, y: 0, z: 0 }; private readonly wpB: Vec3d = { x: 0, y: 0, z: 0 };
   private readonly starAWorld: Vec3d = { x: 0, y: 0, z: 0 }; private readonly starBWorld: Vec3d = { x: 0, y: 0, z: 0 };
@@ -68,6 +70,16 @@ export class SystemRenderer {
     this.planetNodes = buildPlanetNodes(sys.planets, this.sphereGeo, this.starADir, this.exposure, this.root, this.disposables);
     this.glints.init(Math.max(2, sys.planets.length)); this.root.add(this.glints.points);
     this.analyticStar.setVisible(sys.stars.length > 0);
+    this.root.add(this.prominences.group);
+    if (sys.stars.length > 0) {
+      const s0 = sys.stars[0];
+      this.promStarIdx = 0;
+      this.prominences.configure(s0.radius, s0.seed, s0.coreColor, s0.coronaColor, s0.cls, s0.isGiant);
+      this.prominences.setVisible(true);
+    } else {
+      this.promStarIdx = -1;
+      this.prominences.setVisible(false);
+    }
     const beltCount = Math.min(isHighEnd ? BELT_MAX_DESKTOP : BELT_MAX_MOBILE, sys.belt.count);
     this.belt = new FrostBelt(sys.belt, this.asteroidGeo, this.asteroidMat, beltCount);
     this.root.add(this.belt.mesh); this.disposables.push(this.belt);
@@ -81,7 +93,7 @@ export class SystemRenderer {
   private renderCruise(interstellar: InterstellarRenderState): void {
     hideAllNodes(this.starNodes, this.planetNodes, this.bhGroup);
     if (this.belt) this.belt.mesh.visible = false;
-    this.analyticStar.setVisible(false); this.nearestStarHR = 999;
+    this.analyticStar.setVisible(false); this.prominences.setVisible(false); this.nearestStarHR = 999;
     let gc = 0; const o = interstellar.cruiseOrigin, t = interstellar.cruiseTarget;
     if (o) this.glints.setGlint(gc++, o.rx, o.ry, o.rz, o.r, o.g, o.b, 4.0, 0.72);
     if (t) this.glints.setGlint(gc++, t.rx, t.ry, t.rz, t.r, t.g, t.b, 6.2, 0.98);
@@ -106,7 +118,7 @@ export class SystemRenderer {
     const tWrap = elapsed % 1000, starExp = 1.0 + (1.0 - Math.min(1, this.exposure)) * 0.55;
     this.starAWorld.x = this.starAWorld.y = this.starAWorld.z = this.starBWorld.x = this.starBWorld.y = this.starBWorld.z = 0;
     let bestNearMesh: THREE.Mesh | null = null, bestAng = NEAR_ANG_SIN;
-    let domIdx = -1, domHR = 999, domDist = 1, domR = 0, domX = 0, domY = 0, domZ = 0;
+    let domIdx = -1, domHR = 999, domDist = 1, domR = 0, domX = 0, domY = 0, domZ = 0, domEffScale = 0;
 
     for (let i = 0; i < this.starNodes.length; i++) {
       const sn = this.starNodes[i]; sn.body.getPosition(simTime, this.wpA);
@@ -118,8 +130,10 @@ export class SystemRenderer {
       if (hR < domHR) { domIdx = i; domHR = hR; domDist = sDist; domR = sn.body.radius; domX = this.wpA.x; domY = this.wpA.y; domZ = this.wpA.z; }
       if (sAng > bestAng) { bestAng = sAng; bestNearMesh = sn.surface; }
       const sTp = applyWarpExpand(this.cp, warp, hR < 0.8, this.abDir, ePos, origRx, origRy, origRz);
+      const sEffScale = this.cp.scale * sTp * eScale;
+      if (i === domIdx) domEffScale = sEffScale;
       sn.group.visible = eScale > 0.001;
-      sn.group.position.set(this.cp.rx, this.cp.ry, this.cp.rz); sn.group.scale.setScalar(sn.body.radius * this.cp.scale * sTp * eScale);
+      sn.group.position.set(this.cp.rx, this.cp.ry, this.cp.rz); sn.group.scale.setScalar(sn.body.radius * sEffScale);
       sn.surface.rotation.y += sn.body.spinSpeed * dt; sn.surfaceMat.uniforms.uTime.value = tWrap;
       sn.surfaceMat.uniforms.uAltBlend.value = 1 - smoothstep(0.55, 6.0, hR);
       const shellFade = smoothstep(0.18, 0.45, hR), veilFade = smoothstep(0.08, 0.35, hR);
@@ -138,6 +152,18 @@ export class SystemRenderer {
     } else {
       this.analyticStar.setVisible(false);
       for (let i = 0; i < this.starNodes.length; i++) this.starNodes[i].surface.visible = eScale > 0.001;
+    }
+    const showProm = domIdx >= 0 && eScale > 0.001 && !expanding && domEffScale > 0;
+    if (showProm) {
+      const dom = this.starNodes[domIdx].body;
+      if (domIdx !== this.promStarIdx) {
+        this.promStarIdx = domIdx;
+        this.prominences.configure(dom.radius, dom.seed, dom.coreColor, dom.coronaColor, dom.cls, dom.isGiant);
+      }
+      this.prominences.setVisible(true);
+      this.prominences.update(camX, camY, camZ, domX, domY, domZ, dom.radius, elapsed, domEffScale);
+    } else {
+      this.prominences.setVisible(false);
     }
 
     if (sys.blackHole && this.bhGroup && this.bhDiscMat) {
@@ -216,12 +242,12 @@ export class SystemRenderer {
     if (this.activeNearMesh) { this.activeNearMesh.geometry = this.sphereGeo; this.activeNearMesh = null; }
     while (this.root.children.length > 0) this.root.remove(this.root.children[0]);
     for (let i = 0; i < this.disposables.length; i++) this.disposables[i].dispose();
-    this.analyticStar.setVisible(false); this.nearestStarHR = 999; this.glints.finalize(0, 1);
+    this.analyticStar.setVisible(false); this.prominences.setVisible(false); this.promStarIdx = -1; this.nearestStarHR = 999; this.glints.finalize(0, 1);
     this.disposables = []; this.starNodes = []; this.planetNodes = []; this.bhGroup = null; this.bhDiscMat = null; this.belt = null; this.system = null;
   }
 
   dispose(): void {
-    this.clearSystem(); this.analyticStar.dispose(); this.granTex?.dispose(); this.granTex = null;
+    this.clearSystem(); this.analyticStar.dispose(); this.prominences.dispose(); this.granTex?.dispose(); this.granTex = null;
     this.glints.dispose(); this.sphereGeo.dispose(); this.nearSphereGeo.dispose();
     this.quadGeo.dispose(); this.asteroidGeo.dispose(); this.asteroidMat.dispose();
   }

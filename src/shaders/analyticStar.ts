@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { StarClass } from '../types/space';
-import { getStarSurfacePreset } from './starSurface';
+import { getStarSurfacePreset, STAR_SHARED_GLSL } from './starSurface';
 
 const ANALYTIC_STAR_VERT = /* glsl */ `
 precision highp float;
@@ -17,35 +17,31 @@ void main() {
 `;
 
 const ANALYTIC_STAR_FRAG = /* glsl */ `
-precision mediump float;
+precision highp float;
 
 uniform highp vec3 uStarToCam, uTanX, uTanY;
 uniform highp float uStarHR, uStarCR;
 uniform sampler2D uGranTex;
 uniform float uHasGranTex, uTime, uSeed, uExposure, uBlend;
-uniform vec3 uCoreColor, uCoronaColor;
+uniform vec3 uCoreColor, uCoronaColor, uClaretScale;
 uniform float uCellScale, uContrast, uSpotStrength, uSpotThresh, uBoilSpeed;
 uniform float uLimbU1, uLimbU2, uRimStrength, uLaneSharpness, uHdrGain, uSolarWeight;
 
 varying highp vec3 vWorldRay;
 
-const highp mat2 GOLDEN_ROT = mat2(-0.7374, 0.6755, -0.6755, -0.7374);
-// Perspective-invariant octave ratio: keeps angular cell size constant while zooming into the photosphere.
-const highp float OCT_RATIO = 0.5;
-
-vec3 acesFilm(vec3 x) {
-  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-}
+${STAR_SHARED_GLSL}
 
 void main() {
   highp vec3 d = normalize(vWorldRay);
   highp float cosTheta = dot(uStarToCam, d);
   highp float k = 1.0 + uStarHR;
   highp float sqrtCR = sqrt(max(0.0, uStarCR));
+  highp float sinLimb = 1.0 / max(1.0001, k);
+  highp float cosLimb = -sqrtCR / max(1.0001, k);
   // Positive strictly inside the forward star disc; negative outside and behind camera.
-  highp float limbSigned = (-sqrtCR / k) - cosTheta;
+  highp float limbSigned = cosLimb - cosTheta;
   highp float aa = max(1e-6, fwidth(limbSigned) * 1.15);
-  float alpha = smoothstep(-aa, aa, limbSigned) * clamp(uBlend, 0.0, 1.0);
+  highp float discAlpha = smoothstep(-aa, aa, limbSigned);
 
   // Clamp bR to the horizon tangent for Citardauq hit stability inside the outer AA skirt.
   highp float bR = min(cosTheta * k, -sqrtCR);
@@ -54,82 +50,76 @@ void main() {
   highp vec3 n = normalize(uStarToCam + q);
   highp float mu = max(0.0, dot(n, -d));
 
-  // Azimuthal-equidistant arc-length projection removes 1/cos(theta) limb foreshortening.
-  highp vec2 tVec = vec2(dot(n, uTanX), dot(n, uTanY));
-  highp float sinPhi = length(tVec);
-  highp float cosPhi = max(dot(n, uStarToCam), 0.0);
-  highp float phi = atan(sinPhi, cosPhi);
-  highp float geoScale = sinPhi > 1e-5 ? (phi / sinPhi) : 1.0;
-  highp vec2 uvGeo = tVec * geoScale;
+  // Gentle axial rotation in object space avoids static textures during long close hovers.
+  highp float ang = uTime * 0.008;
+  highp float ca = cos(ang);
+  highp float sa = sin(ang);
+  highp vec3 pRot = vec3(n.x * ca + n.z * sa, n.y, -n.x * sa + n.z * ca);
+  highp float fw = max(fwidth(pRot.x), max(fwidth(pRot.y), fwidth(pRot.z)));
+  highp float t = uTime * uBoilSpeed;
+  highp float granFreq = 34.0 * max(0.35, uCellScale);
 
-  highp float logAlt = log2(max(uStarHR * 1200.0, 0.002));
-  highp float fOct = floor(logAlt);
-  highp float frac = logAlt - fOct;
-  highp float sA = uCellScale * exp2(9.5 - fOct);
-  highp float odd = mod(fOct, 2.0);
-  highp vec2 seedOff = vec2(uSeed * 0.137, uSeed * 0.293);
-  highp vec2 uvBase = uvGeo * sA + seedOff;
-  highp vec2 uvNext = uvGeo * (sA * OCT_RATIO) + seedOff;
+  highp vec4 ph = evalPhotosphere(
+    pRot, fw, t, uSeed, 3.4, granFreq, uContrast, uSpotStrength, uSpotThresh, uLaneSharpness, 0.56
+  );
+  highp float heat = ph.x;
+  highp float spotAtten = ph.y;
+  highp float brightPt = ph.z;
+  highp float penumbra = ph.w;
 
-  highp float tBoil = uTime * uBoilSpeed;
-  highp vec2 driftA = vec2(tBoil * 0.022, tBoil * 0.013);
-  highp vec2 driftB = vec2(-tBoil * 0.016, tBoil * 0.020);
-  // Swap rotation and drift by octave parity so scale, orientation, and motion stay C0-continuous.
-  highp vec2 uvA = mix(uvBase, GOLDEN_ROT * uvBase, odd) + mix(driftA, driftB, odd);
-  highp vec2 uvB = mix(GOLDEN_ROT * uvNext, uvNext, odd) + mix(driftB, driftA, odd);
+  highp vec3 laneCol = mix(uCoronaColor * 0.38, vec3(0.28, 0.06, 0.01), uSolarWeight);
+  highp vec3 midCol = mix(uCoronaColor, uCoreColor, 0.72);
+  highp vec3 hotCol = mix(uCoreColor, vec3(1.0, 0.99, 0.95), 0.46);
+  highp vec3 plasma = mix(laneCol, midCol, smoothstep(0.08, 0.52, heat));
+  plasma = mix(plasma, hotCol, smoothstep(0.50, 0.92, heat));
+  plasma = mix(plasma, uCoronaColor * 0.50, clamp(penumbra * 0.55, 0.0, 0.55));
+  plasma += mix(uCoreColor, vec3(1.0, 0.98, 0.88), 0.62) * brightPt * 0.92;
 
-  vec4 g = mix(texture2D(uGranTex, uvA), texture2D(uGranTex, uvB), float(frac * frac * (3.0 - 2.0 * frac)));
-  float rawLane = mix(0.62, g.r, uHasGranTex);
-  float rawDome = mix(0.65, g.g, uHasGranTex);
-  float warp = mix(0.5, g.b, uHasGranTex);
-  float fine = mix(0.5, g.a, uHasGranTex);
+  highp vec3 limb = claretLimbRgb(mu, uLimbU1, uLimbU2, uClaretScale);
+  highp float om = 1.0 - mu;
+  highp float rim = om * om * om * om;
+  highp float cellMod = mix(0.54, 1.28, heat);
+  highp vec3 hdr = plasma * cellMod * spotAtten * limb * uHdrGain;
 
-  highp float laneSignal = float(rawLane) + (float(warp) - 0.5) * 0.08 + (float(fine) - 0.5) * 0.05;
-  highp float laneLo = mix(0.01, 0.03, uLaneSharpness);
-  highp float laneHi = mix(0.76, 0.54, uLaneSharpness);
-  // Soft single ramp widened by highp derivative and grazing angle avoids aliased stained-glass cracks.
-  highp float laneFw = min(fwidth(laneSignal), 0.35);
-  highp float graze = 1.0 - mu;
-  float lane = float(smoothstep(max(0.0, laneLo - laneFw * 0.35), laneHi + laneFw * 1.45 + graze * graze * 0.14, laneSignal));
-  float dome = clamp(rawDome * 0.72 + 0.28 + (fine - 0.42) * 0.22 + (warp - 0.5) * 0.10, 0.0, 1.0);
-  float cellHeat = clamp(mix(dome * 0.86, lane * (0.34 + 0.66 * dome), clamp(uContrast * 1.75, 0.0, 1.0)), 0.0, 1.0);
-  float spotMask = (1.0 - smoothstep(uSpotThresh - 0.14, uSpotThresh, warp)) * min(uSpotStrength, 0.32);
-  float heat = clamp(cellHeat * (1.0 - spotMask * 0.50), 0.0, 1.0);
+  // Close-range Type-II spicule streaks & chromospheric limb Fresnel (d < 1.3 * R_star).
+  highp float closeFactor = 1.0 - smoothstep(0.0, 0.30, uStarHR);
+  highp vec3 rayPerp = d - uStarToCam * cosTheta;
+  highp float rpLen = max(1e-5, length(rayPerp));
+  highp vec2 rimDir = vec2(dot(rayPerp, uTanX), dot(rayPerp, uTanY)) / rpLen;
+  highp float spN1 = starNoised(vec3(rimDir * 24.0, uTime * 1.45 + uSeed)).x;
+  highp float spN2 = starNoised(vec3(rimDir * 52.0, -uTime * 2.15 + uSeed * 0.61)).x;
+  highp float spicule = pow(max(0.0, spN1 * 0.55 + spN2 * 0.45), 2.4);
 
-  // DKIST solar ramp: molten bronze gutters -> amber -> rich gold -> incandescent warm cream peaks.
-  vec3 cEspresso = vec3(0.140, 0.032, 0.004), cBronze = vec3(0.540, 0.175, 0.012);
-  vec3 cCopper = vec3(0.920, 0.420, 0.045), cGold = vec3(1.000, 0.680, 0.120);
-  vec3 cCream = vec3(1.000, 0.900, 0.520);
-  vec3 dkist = mix(cEspresso, cBronze, smoothstep(0.03, 0.26, heat));
-  dkist = mix(dkist, cCopper, smoothstep(0.22, 0.48, heat));
-  dkist = mix(dkist, cGold, smoothstep(0.45, 0.74, heat));
-  dkist = mix(dkist, cCream, smoothstep(0.72, 0.98, heat));
+  // Inner grazing chromosphere boost.
+  hdr += uCoronaColor * rim * (uRimStrength * 2.1 + closeFactor * (1.2 + 2.4 * spicule));
 
-  vec3 specDark = uCoronaColor * mix(0.28, 0.08, uLaneSharpness);
-  vec3 spectral = mix(specDark, mix(uCoronaColor, uCoreColor, 0.65), smoothstep(0.08, 0.48, heat));
-  spectral = mix(spectral, mix(uCoreColor, vec3(1.0, 0.95, 0.82), 0.38), smoothstep(0.48, 0.95, heat));
-  vec3 surfaceCol = mix(spectral, dkist, uSolarWeight);
+  // Outer spicule crown jets just past the geometric limb (zero discard, zero spikes at close range).
+  highp float angLimb = acos(clamp(cosLimb, -1.0, 1.0));
+  highp float angRay = acos(clamp(cosTheta, -1.0, 1.0));
+  highp float outAngle = max(0.0, angLimb - angRay);
+  highp float jetReach = (0.014 + 0.048 * spicule) * max(0.18, sinLimb) * (0.35 + 1.65 * closeFactor);
+  highp float jetFade = (1.0 - smoothstep(0.0, max(1e-4, jetReach), outAngle)) * (1.0 - discAlpha);
+  jetFade *= jetFade;
+  highp float haloAlpha = jetFade * (0.28 + 0.72 * spicule) * (0.35 + 0.65 * closeFactor);
 
-  // Magnetic bright points tucked softly inside warm intergranular lanes.
-  float inGutter = 1.0 - smoothstep(0.04, 0.28, rawLane);
-  float brightPt = smoothstep(0.72, 0.94, fine) * inGutter * clamp(uContrast * 2.2, 0.0, 1.0) * (1.0 - spotMask * 0.5);
-  surfaceCol += mix(uCoreColor, cCream, 0.55) * brightPt * 0.95;
+  // Farther diffraction shimmer stays suppressed at close range.
+  highp float spikeFade = smoothstep(0.35, 1.4, uStarHR);
+  highp float spikeAxis = pow(max(0.0, 1.0 - min(abs(rimDir.x), abs(rimDir.y)) * 18.0), 4.0);
+  highp float spike = spikeAxis * spikeFade * exp(-outAngle * 14.0) * (1.0 - discAlpha) * 0.14;
 
-  float oneMinusMu = 1.0 - float(mu);
-  float oneMinusMu2 = oneMinusMu * oneMinusMu;
-  float limbDark = clamp(1.0 - uLimbU1 * oneMinusMu - uLimbU2 * oneMinusMu2, 0.24, 1.0);
-  float rim = oneMinusMu2 * oneMinusMu2;
-  float cellMod = mix(0.32, 1.38, heat);
-  // Keep close photosphere intensity below ACES desaturation knee so cells stay vivid gold/amber.
-  float starExp = 0.78 * max(0.85, min(1.15, uExposure));
-  vec3 hdr = surfaceCol * cellMod * limbDark * max(1.30, uHdrGain * 0.80) * (1.0 - spotMask * 0.32);
-  hdr += mix(uCoronaColor, cGold, uSolarWeight * 0.45) * (rim * uRimStrength * 0.75 + rim * rim * 0.55);
-  gl_FragColor = vec4(acesFilm(hdr * starExp), alpha);
+  highp vec3 rimHdr = mix(uCoronaColor, uCoreColor, 0.25 + 0.35 * spicule) * (haloAlpha * 3.8 + spike * 2.2);
+  highp vec3 totalHdr = mix(rimHdr, hdr, discAlpha);
+  highp float alpha = clamp(max(discAlpha, max(haloAlpha, spike)), 0.0, 1.0) * clamp(uBlend, 0.0, 1.0);
+
+  highp vec3 mapped = agxMinimal(totalHdr * max(0.85, uExposure));
+  mapped += (starIgn(gl_FragCoord.xy) - 0.5) / 255.0;
+  gl_FragColor = vec4(clamp(mapped, 0.0, 1.0), alpha);
 }
 `;
 
-const CELL_SCALE_BY_CLASS: Record<StarClass, number> = { O: 0.62, B: 0.62, A: 0.68, F: 0.95, G: 1.0, K: 1.22, M: 1.35 };
-const SOLAR_WEIGHT_BY_CLASS: Record<StarClass, number> = { O: 0.0, B: 0.0, A: 0.05, F: 0.72, G: 1.0, K: 0.38, M: 0.12 };
+const CELL_SCALE_BY_CLASS: Record<StarClass, number> = { O: 0.62, B: 0.62, A: 0.68, F: 0.95, G: 1.0, K: 1.18, M: 1.28 };
+const SOLAR_WEIGHT_BY_CLASS: Record<StarClass, number> = { O: 0.0, B: 0.0, A: 0.05, F: 0.72, G: 1.0, K: 0.42, M: 0.16 };
+const CLARET_RGB_SCALE = [0.76, 1.0, 1.28] as const;
 
 export class AnalyticStarQuad {
   readonly mesh: THREE.Mesh;
@@ -162,20 +152,21 @@ export class AnalyticStarQuad {
         uHasGranTex: { value: 0 },
         uCoreColor: { value: new THREE.Color(1, 0.94, 0.78) },
         uCoronaColor: { value: new THREE.Color(1, 0.58, 0.18) },
+        uClaretScale: { value: new THREE.Vector3(CLARET_RGB_SCALE[0], CLARET_RGB_SCALE[1], CLARET_RGB_SCALE[2]) },
         uTime: { value: 0 },
         uSeed: { value: 0 },
         uExposure: { value: 1 },
         uBlend: { value: 0 },
         uCellScale: { value: 0.9 },
-        uContrast: { value: 0.36 },
-        uSpotStrength: { value: 0.28 },
+        uContrast: { value: 0.56 },
+        uSpotStrength: { value: 0.34 },
         uSpotThresh: { value: 0.3 },
-        uBoilSpeed: { value: 0.13 },
-        uLimbU1: { value: 0.46 },
+        uBoilSpeed: { value: 0.14 },
+        uLimbU1: { value: 0.56 },
         uLimbU2: { value: 0.24 },
-        uRimStrength: { value: 0.48 },
-        uLaneSharpness: { value: 0.48 },
-        uHdrGain: { value: 1.6 },
+        uRimStrength: { value: 0.80 },
+        uLaneSharpness: { value: 0.66 },
+        uHdrGain: { value: 8.2 },
         uSolarWeight: { value: 1 },
       },
       vertexShader: ANALYTIC_STAR_VERT,
@@ -261,7 +252,7 @@ export class AnalyticStarQuad {
     u.uSeed.value = ((seed % 19) + 19) % 19;
     u.uExposure.value = exposure;
     u.uBlend.value = Math.min(1, Math.max(0, blend));
-    u.uCellScale.value = 0.9 * (isGiant ? 0.42 : CELL_SCALE_BY_CLASS[starCls]);
+    u.uCellScale.value = isGiant ? 0.36 : CELL_SCALE_BY_CLASS[starCls];
     u.uContrast.value = preset.contrast;
     u.uSpotStrength.value = preset.spotStrength;
     u.uSpotThresh.value = preset.spotThresh;

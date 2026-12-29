@@ -12,9 +12,12 @@ export interface CompressedPoint {
 }
 
 /**
- * Logarithmic C1 radial compression preserving exact angular diameter.
- * r <= D0 (8000): identity. r > D0: D0 + L * log1p((r - D0) / L) with L = 12000.
- * Keeps 20,000,000 u inside camera far = 100,000 u with strong 24-bit depth margin.
+ * Logarithmic C1 radial compression preserving exact angular diameter 2*asin(R/d).
+ * For r <= HORIZON_D0 (8000): identity (scale = 1, zero premature shrinkage).
+ * For r > HORIZON_D0: rc = D0 + L * log1p((r - D0) / L), uniform scale s = rc / r,
+ * so (R * s) / rc === R / r identically even at close stellar hover (d = 1.05 * R).
+ * Even at R = 120,000 u and d = 1.05 * R, near limb rc - R*s >= 1,740 u (>> SPACE_NEAR = 4)
+ * and far limb rc + R*s <= 71,500 u (<< SPACE_FAR = 100,000).
  */
 export function compressDistance(r: number): number {
   if (!Number.isFinite(r) || r <= 0) return 0;
@@ -22,6 +25,10 @@ export function compressDistance(r: number): number {
   return HORIZON_D0 + HORIZON_L * Math.log1p((r - HORIZON_D0) / HORIZON_L);
 }
 
+/**
+ * Projects a float64 world-space point into compressed camera-relative space.
+ * Caller supplies `out` to guarantee zero per-frame allocations.
+ */
 export function compressWorldToCamera(
   wx: number,
   wy: number,
@@ -35,17 +42,26 @@ export function compressWorldToCamera(
   const dy = wy - camY;
   const dz = wz - camZ;
   const r = Math.hypot(dx, dy, dz);
+  if (!Number.isFinite(r) || r <= 1e-4) {
+    out.rx = Number.isFinite(dx) ? dx : 0;
+    out.ry = Number.isFinite(dy) ? dy : 0;
+    out.rz = Number.isFinite(dz) ? dz : 0;
+    out.trueDist = Number.isFinite(r) && r > 0 ? r : 0;
+    out.renderDist = out.trueDist;
+    out.scale = 1;
+    return out;
+  }
   out.trueDist = r;
-  if (!Number.isFinite(r) || r <= 1e-4 || r <= HORIZON_D0) {
+  if (r <= HORIZON_D0) {
     out.rx = dx;
     out.ry = dy;
     out.rz = dz;
-    out.renderDist = Number.isFinite(r) ? r : 0;
+    out.renderDist = r;
     out.scale = 1;
     return out;
   }
   const rc = compressDistance(r);
-  const s = rc / r;
+  const s = Math.min(1, rc / r);
   out.rx = dx * s;
   out.ry = dy * s;
   out.rz = dz * s;

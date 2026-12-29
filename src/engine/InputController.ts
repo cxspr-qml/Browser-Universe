@@ -1,4 +1,4 @@
-import { THROTTLE_DETENTS } from '../sim/constants';
+import { LEVER_T_MAX, THROTTLE_DETENTS } from '../sim/constants';
 import type { ControlInput } from '../types/space';
 
 export type EngineToggleListener = (engineOn: boolean) => void;
@@ -7,8 +7,14 @@ export type ThrottleChangeListener = (throttle: number, detentIndex: number) => 
 export type SurgeRequestListener = () => void;
 export type PipsToggleListener = (enabled: boolean) => void;
 
-function snapDetentIndex(value: number): number {
-  const clamped = Number.isFinite(value) ? Math.max(0, Math.min(0.99, value)) : 0;
+const DETENT_SNAP_EPS = 0.005;
+
+function clampThrottle(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.min(LEVER_T_MAX, value)) : 0;
+}
+
+function nearestDetentIndex(value: number): number {
+  const clamped = clampThrottle(value);
   let bestIdx = 0;
   let bestDist = Math.abs(clamped - THROTTLE_DETENTS[0]);
   for (let i = 1; i < THROTTLE_DETENTS.length; i++) {
@@ -130,7 +136,7 @@ export class InputController {
   setEngineOn(next: boolean): void {
     if (this.engineOn === next) return;
     this.engineOn = next;
-    if (next && this.detentIndex === 0) this.setThrottle(THROTTLE_DETENTS[1]);
+    if (next && this.throttle <= 0.01) this.setThrottle(0.25);
     this.listeners.forEach((fn) => fn(this.engineOn));
   }
 
@@ -138,19 +144,49 @@ export class InputController {
   getThrottle(): number { return this.throttle; }
   getDetentIndex(): number { return this.detentIndex; }
 
+  setThrottleContinuous(val: number): void {
+    const next = clampThrottle(val);
+    const nextIdx = nearestDetentIndex(next);
+    const crossed = nextIdx !== this.detentIndex;
+    if (next === this.throttle && !crossed) return;
+    this.throttle = next;
+    if (crossed) {
+      this.detentIndex = nextIdx;
+      // Notify only on detent crossings so detent audio ticks once per notch during drag.
+      this.throttleListeners.forEach((fn) => fn(this.throttle, this.detentIndex));
+    }
+  }
+
   setThrottle(val: number): void {
-    const idx = snapDetentIndex(val);
-    const snapped = THROTTLE_DETENTS[idx];
-    if (idx === this.detentIndex && snapped === this.throttle) return;
+    const clamped = clampThrottle(val);
+    const idx = nearestDetentIndex(clamped);
+    const detent = THROTTLE_DETENTS[idx];
+    const next = Math.abs(clamped - detent) <= DETENT_SNAP_EPS ? detent : clamped;
+    if (next === this.throttle && idx === this.detentIndex) return;
+    this.throttle = next;
     this.detentIndex = idx;
-    this.throttle = snapped;
     this.throttleListeners.forEach((fn) => fn(this.throttle, this.detentIndex));
   }
 
   stepThrottle(dir: number): void {
     if (dir === 0) return;
-    const nextIdx = Math.max(0, Math.min(THROTTLE_DETENTS.length - 1, this.detentIndex + (dir > 0 ? 1 : -1)));
-    this.setThrottle(THROTTLE_DETENTS[nextIdx]);
+    if (dir > 0) {
+      for (let i = 0; i < THROTTLE_DETENTS.length; i++) {
+        if (THROTTLE_DETENTS[i] > this.throttle + DETENT_SNAP_EPS) {
+          this.setThrottle(THROTTLE_DETENTS[i]);
+          return;
+        }
+      }
+      this.setThrottle(THROTTLE_DETENTS[THROTTLE_DETENTS.length - 1]);
+      return;
+    }
+    for (let i = THROTTLE_DETENTS.length - 1; i >= 0; i--) {
+      if (THROTTLE_DETENTS[i] < this.throttle - DETENT_SNAP_EPS) {
+        this.setThrottle(THROTTLE_DETENTS[i]);
+        return;
+      }
+    }
+    this.setThrottle(THROTTLE_DETENTS[0]);
   }
 
   isPipsEnabled(): boolean { return this.pipsEnabled; }

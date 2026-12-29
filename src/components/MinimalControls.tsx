@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { InputController } from '../engine/InputController';
-import { THROTTLE_DETENTS } from '../sim/constants';
+import { ThrustLever } from './ThrustLever';
 
 export interface MinimalControlsProps {
   input: InputController | null;
@@ -9,8 +9,6 @@ export interface MinimalControlsProps {
   onTogglePips?: () => void;
   onAudioUnlock?: () => void;
 }
-
-const DETENTS = THROTTLE_DETENTS;
 
 function safeCapture(el: HTMLElement, id: number): void {
   try { el.setPointerCapture?.(id); } catch { /* synthetic pointer */ }
@@ -25,14 +23,11 @@ function safeRelease(el: HTMLElement, id: number): void {
 
 export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnlock }: MinimalControlsProps) {
   const [engineOn, setEngineOn] = useState(false);
-  const [throttleIdx, setThrottleIdx] = useState(0);
   const [localPips, setLocalPips] = useState(true);
   const [engineSurgeArmed, setEngineSurgeArmed] = useState(false);
   const [horizonLocked, setHorizonLocked] = useState(false);
   const inputRef = useRef<InputController | null>(input);
   const surgeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const leverPid = useRef<number | null>(null);
   const stickBaseRef = useRef<HTMLDivElement | null>(null);
   const stickKnobRef = useRef<HTMLDivElement | null>(null);
   const stickPid = useRef<number | null>(null);
@@ -42,9 +37,8 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
     inputRef.current = input;
     if (!input) return;
     const unsubEngine = input.onEngineChange((next) => setEngineOn(next));
-    const unsubThrottle = input.onThrottleChange((_val, idx) => setThrottleIdx(idx));
     const unsubPips = input.onPipsToggle((enabled) => setLocalPips(enabled));
-    return () => { unsubEngine(); unsubThrottle(); unsubPips(); };
+    return () => { unsubEngine(); unsubPips(); };
   }, [input]);
 
   useEffect(() => {
@@ -64,50 +58,6 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
   }, []);
 
   const effectivePips = pipsEnabled ?? localPips;
-  const throttleVal = DETENTS[throttleIdx];
-  const fillPct = (throttleIdx / (DETENTS.length - 1)) * 100;
-  const atMaxDetent = throttleVal >= 0.985;
-
-  const commitDetent = (idx: number) => {
-    const c = Math.max(0, Math.min(DETENTS.length - 1, idx));
-    setThrottleIdx(c);
-    const val = DETENTS[c];
-    const ctrl = inputRef.current;
-    ctrl?.setThrottle(val);
-    if (val > 0 && ctrl && !ctrl.getEngineOn()) ctrl.setEngineOn(true);
-  };
-
-  const leverFromY = (clientY: number) => {
-    const rect = trackRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const ratio = Math.max(0, Math.min(1, (rect.bottom - clientY) / Math.max(1, rect.height)));
-    commitDetent(Math.round(ratio * (DETENTS.length - 1)));
-  };
-
-  const onLeverDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (leverPid.current !== null) return;
-    e.preventDefault(); e.stopPropagation(); onAudioUnlock?.();
-    leverPid.current = e.pointerId;
-    inputRef.current?.addControlPointer(e.pointerId, false);
-    safeCapture(e.currentTarget, e.pointerId);
-    leverFromY(e.clientY);
-  };
-  const onLeverMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (leverPid.current !== e.pointerId) return;
-    e.preventDefault(); leverFromY(e.clientY);
-  };
-  const onLeverEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (leverPid.current !== e.pointerId) return;
-    e.stopPropagation(); safeRelease(e.currentTarget, e.pointerId);
-    inputRef.current?.removeControlPointer(e.pointerId, false);
-    leverPid.current = null;
-  };
-  const onLeverKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); commitDetent(throttleIdx + 1); }
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); commitDetent(throttleIdx - 1); }
-    else if (e.key === 'Home') { e.preventDefault(); commitDetent(0); }
-    else if (e.key === 'End') { e.preventDefault(); commitDetent(DETENTS.length - 1); }
-  };
 
   const btnDown = (fn: () => void) => (e: ReactPointerEvent<HTMLButtonElement>) => {
     e.preventDefault(); e.stopPropagation(); onAudioUnlock?.();
@@ -129,10 +79,12 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
   };
   const applyStick = (cx: number, cy: number) => {
     const { x, y, r } = stickCenter.current;
-    let dx = cx - x, dy = cy - y;
+    let dx = cx - x; let dy = cy - y;
     const dist = Math.hypot(dx, dy);
     if (dist > r) { dx *= r / dist; dy *= r / dist; }
-    if (stickKnobRef.current) stickKnobRef.current.style.transform = `translate3d(${dx.toFixed(1)}px,${dy.toFixed(1)}px,0px)`;
+    if (stickKnobRef.current) {
+      stickKnobRef.current.style.transform = `translate3d(${dx.toFixed(1)}px,${dy.toFixed(1)}px,0px)`;
+    }
     inputRef.current?.setStick(dx / r, -dy / r);
   };
   const onStickDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
@@ -166,56 +118,27 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
         paddingBottom: 'max(6px, env(safe-area-inset-bottom))',
       }}
     >
-      {/* Left: Slotted Vertical Thrust Lever + Armed SURGE cap */}
       <div className="pointer-events-none flex flex-col items-start gap-1.5">
         <button
-          ref={surgeBtnRef}
-          type="button"
-          data-surge-control="true"
-          aria-label="Escape Surge"
+          ref={surgeBtnRef} type="button" data-surge-control="true"
+          aria-label={horizonLocked ? 'Escape Surge — Horizon Lock' : 'Escape Surge'}
           aria-disabled={!engineSurgeArmed && !horizonLocked}
           onPointerDown={btnDown(() => inputRef.current?.requestSurge())}
-          onPointerUp={btnEnd}
-          onPointerCancel={btnEnd}
-          onLostPointerCapture={btnEnd}
+          onPointerUp={btnEnd} onPointerCancel={btnEnd} onLostPointerCapture={btnEnd}
           onClick={(e) => { if (e.detail === 0) inputRef.current?.requestSurge(); }}
-          className="pointer-events-auto flex h-7 w-[78px] touch-none select-none items-center justify-center rounded-sm border border-slate-600/70 bg-slate-950/78 font-mono text-[8.5px] font-bold tracking-[0.14em] text-slate-500 opacity-70 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 data-[surge-armed=true]:border-amber-300 data-[surge-armed=true]:bg-amber-500/30 data-[surge-armed=true]:text-amber-100 data-[surge-armed=true]:opacity-100 data-[surge-armed=true]:shadow-[0_0_16px_rgba(245,158,11,0.55)] data-[horizon-lock=true]:animate-pulse data-[horizon-lock=true]:border-rose-400 data-[horizon-lock=true]:bg-rose-600/45 data-[horizon-lock=true]:text-rose-50 data-[horizon-lock=true]:opacity-100 data-[horizon-lock=true]:shadow-[0_0_20px_rgba(244,63,94,0.75)] min-[420px]:w-[90px] min-[420px]:text-[9px] min-[420px]:tracking-[0.16em] sm:w-[102px]"
+          className="pointer-events-auto flex h-7 w-[78px] touch-none select-none items-center justify-center rounded-sm border border-slate-600/70 bg-slate-950/78 font-mono text-[8.5px] font-bold tracking-[0.14em] text-slate-500 opacity-70 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 data-[surge-armed=true]:border-amber-300 data-[surge-armed=true]:bg-amber-500/30 data-[surge-armed=true]:text-amber-100 data-[surge-armed=true]:opacity-100 data-[surge-armed=true]:shadow-[0_0_16px_rgba(245,158,11,0.55)] data-[horizon-lock=true]:animate-pulse data-[horizon-lock=true]:border-rose-400 data-[horizon-lock=true]:bg-rose-600/45 data-[horizon-lock=true]:text-rose-50 data-[horizon-lock=true]:opacity-100 data-[horizon-lock=true]:ring-2 data-[horizon-lock=true]:ring-rose-400/75 data-[horizon-lock=true]:shadow-[0_0_20px_rgba(244,63,94,0.75)] min-[420px]:w-[90px] min-[420px]:text-[9px] min-[420px]:tracking-[0.16em] sm:w-[102px]"
         >
-          SURGE
+          {horizonLocked ? 'LOCK' : 'SURGE'}
         </button>
-        <div
-          role="slider" tabIndex={0} aria-label="Thrust Lever"
-          aria-valuemin={0} aria-valuemax={0.99} aria-valuenow={throttleVal}
-          onKeyDown={onLeverKey} onPointerDown={onLeverDown} onPointerMove={onLeverMove}
-          onPointerUp={onLeverEnd} onPointerCancel={onLeverEnd} onLostPointerCapture={() => { leverPid.current = null; }}
-          className="pointer-events-auto relative flex h-[126px] w-[78px] touch-none select-none items-stretch rounded-md border border-slate-500/60 bg-gradient-to-b from-slate-800/85 via-slate-900/92 to-slate-950/95 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_6px_18px_rgba(0,0,0,0.65)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 min-[420px]:w-[90px] sm:h-[144px] sm:w-[102px]"
-        >
-          <div ref={trackRef} className="relative ml-2 h-full w-3 rounded-sm border border-slate-700/80 bg-[#05080f] shadow-[inset_0_2px_6px_rgba(0,0,0,0.9)] min-[420px]:w-4">
-            <div aria-hidden="true" className="absolute inset-x-[2px] bottom-0 rounded-b-sm transition-[height] duration-75 min-[420px]:inset-x-[3px]"
-              style={{ height: `${fillPct}%`, background: atMaxDetent ? 'linear-gradient(to top,#38bdf8,#f59e0b,#fef08a)' : 'linear-gradient(to top,#0ea5e9,#3ce3f0)' }} />
-            <div aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 h-3.5 w-6 -translate-x-1/2 rounded-[3px] border border-slate-300/75 bg-gradient-to-b from-slate-500 via-slate-700 to-slate-900 shadow-[0_2px_6px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.4)] transition-[bottom] duration-75 min-[420px]:w-7 sm:w-8"
-              style={{ bottom: `calc(${fillPct}% - 7px)` }}>
-              <span className={`mx-auto mt-[5px] block h-[2px] w-3.5 rounded-full min-[420px]:w-4 ${atMaxDetent ? 'bg-amber-300' : 'bg-[#3ce3f0]'}`} />
-            </div>
-          </div>
-          <div aria-hidden="true" className="ml-2.5 flex flex-1 flex-col-reverse justify-between py-0.5 font-mono text-[7px] font-semibold leading-none tracking-tight min-[420px]:ml-3.5 min-[420px]:text-[8px] sm:text-[9px]">
-            {DETENTS.map((d, i) => (
-              <span key={d} className={i === throttleIdx ? (atMaxDetent ? 'text-amber-200' : 'text-[#3ce3f0]') : 'text-slate-400/75'}>
-                {d.toFixed(2)}c
-              </span>
-            ))}
-          </div>
-        </div>
+        <ThrustLever input={input} onAudioUnlock={onAudioUnlock} />
       </div>
 
-      {/* Center bottom: Beveled Red WARP + Amber ENGINE ON + Reserved Ignition-Key Slot */}
       <div className="pointer-events-none flex flex-col items-center rounded-t-md border border-b-0 border-slate-500/45 bg-gradient-to-b from-slate-800/82 to-slate-950/92 px-1.5 pb-1 pt-1.5 shadow-[0_-4px_20px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.14)] min-[420px]:px-2 sm:px-2.5 sm:pb-1 sm:pt-1">
         <div className="flex items-start gap-1 min-[420px]:gap-2">
           <button
             type="button" aria-label="Warp Drive"
-            onPointerDown={btnDown(() => inputRef.current?.requestWarp())} onPointerUp={btnEnd}
-            onPointerCancel={btnEnd} onLostPointerCapture={btnEnd}
+            onPointerDown={btnDown(() => inputRef.current?.requestWarp())}
+            onPointerUp={btnEnd} onPointerCancel={btnEnd} onLostPointerCapture={btnEnd}
             onClick={(e) => { if (e.detail === 0) inputRef.current?.requestWarp(); }}
             className="pointer-events-auto flex h-10 w-[54px] touch-none select-none items-center justify-center rounded-[5px] border border-red-300/70 bg-gradient-to-b from-red-500/90 via-red-600/90 to-red-900/95 font-mono text-[9px] font-bold tracking-[0.10em] text-red-50 shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_3px_0_rgba(69,10,10,0.95),0_0_14px_rgba(239,68,68,0.28)] active:translate-y-[1px] active:shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_1px_0_rgba(69,10,10,0.95)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-300 min-[420px]:w-[66px] min-[420px]:text-[10px] min-[420px]:tracking-[0.14em] sm:h-7 sm:w-[74px] sm:text-[10px]"
           >
@@ -224,8 +147,8 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
           <div className="flex flex-col items-center gap-1 sm:gap-[3px]">
             <button
               type="button" aria-pressed={engineOn} aria-label="Engine On"
-              onPointerDown={btnDown(() => inputRef.current?.toggleEngine())} onPointerUp={btnEnd}
-              onPointerCancel={btnEnd} onLostPointerCapture={btnEnd}
+              onPointerDown={btnDown(() => inputRef.current?.toggleEngine())}
+              onPointerUp={btnEnd} onPointerCancel={btnEnd} onLostPointerCapture={btnEnd}
               onClick={(e) => { if (e.detail === 0) inputRef.current?.toggleEngine(); }}
               className={`pointer-events-auto flex h-10 w-[64px] touch-none select-none items-center justify-center rounded-[5px] border font-mono text-[8.5px] font-bold leading-tight tracking-[0.04em] active:translate-y-[1px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 min-[420px]:w-[72px] min-[420px]:text-[9.5px] min-[420px]:tracking-[0.08em] sm:h-7 sm:w-[86px] sm:text-[9.5px] ${
                 engineOn
@@ -243,7 +166,6 @@ export function MinimalControls({ input, pipsEnabled, onTogglePips, onAudioUnloc
         </div>
       </div>
 
-      {/* Right: Tiny PIPS toggle pill + Radial STICK Joystick */}
       <div className="pointer-events-none flex flex-col items-end gap-1.5">
         <button
           type="button" aria-pressed={effectivePips} aria-label="Toggle Planet Pips"

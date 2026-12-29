@@ -142,7 +142,8 @@ export class BodyEnv {
     this.effStarCol[2] = effCol[2] * eclipseMul;
 
     compressWorldToCamera(bestBx, bestBy, bestBz, camX, camY, camZ, this.cp);
-    this.stormDive.update(dt, elapsed, this.phase, nearest, camQuat, this.sunDir, this.upDir, onThunder);
+    const starLum = sys.stars[0]?.luminosity ?? 0.01;
+    this.stormDive.update(dt, elapsed, this.phase, nearest, camQuat, this.sunDir, this.upDir, onThunder, starLum, camX, camY, camZ);
     this.terrain.update(
       nearest,
       camX,
@@ -174,6 +175,18 @@ export class BodyEnv {
 
   isStormActive(): boolean {
     return this.stormDive.isActive();
+  }
+
+  getCockpitFlash(): number {
+    return this.stormDive.getCockpitFlash();
+  }
+
+  getRedLampIntensity(): number {
+    return this.stormDive.getRedLampIntensity();
+  }
+
+  getDiveBiomeId(): string {
+    return this.stormDive.getDiveBiomeId();
   }
 
   dispose(): void {

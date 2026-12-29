@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { ACES_FILMIC_GLSL } from '../render/glareState';
 import { RELATIVISTIC_WARP_GLSL, type RelativisticWarpState } from '../render/relativisticWarp';
 
 const STAR_COUNT = 5000;
@@ -8,17 +7,16 @@ const STAR_RADIUS = 40800;
 const MAG_MIN = -1.2;
 const MAG_MAX = 6.2;
 const MAG_EXPONENT = 0.42;
-const MIN_CORE_PX = 1.25;
 
-// Continuous Planckian blackbody LUT spanning M (~3200 K) through O (~35000 K).
+// Vivid Planckian blackbody LUT spanning M (~3200 K) through O (~35000 K).
 const BLACKBODY_LUT: readonly (readonly [number, number, number])[] = [
-  [1.00, 0.64, 0.48], // M
-  [1.00, 0.80, 0.60], // K
-  [1.00, 0.93, 0.80], // G
-  [0.99, 0.97, 0.92], // F
-  [0.91, 0.94, 1.00], // A
-  [0.73, 0.82, 1.00], // B
-  [0.61, 0.72, 1.00], // O
+  [1.00, 0.52, 0.28], // M
+  [1.00, 0.72, 0.42], // K
+  [1.00, 0.89, 0.66], // G
+  [1.00, 0.96, 0.86], // F
+  [0.94, 0.96, 1.00], // A
+  [0.58, 0.74, 1.00], // B
+  [0.42, 0.62, 1.00], // O
 ];
 
 const STAR_VERT = /* glsl */ `
@@ -27,7 +25,8 @@ attribute vec3 aDir;
 attribute vec3 aColor;
 attribute float aMag;
 
-uniform float uMagLimit, uExposure, uFovDeg, uBeta, uInvGamma, uBhActive, uCosSkyHalf, uBlueShift;
+uniform float uMagLimit, uExposure, uFovDeg, uDpr, uStarWash;
+uniform float uBeta, uInvGamma, uBhActive, uCosSkyHalf, uBlueShift;
 uniform vec2 uViewportSize;
 uniform vec3 uVelDir, uBhDir;
 
@@ -50,14 +49,16 @@ void main() {
   }
 
   float normMag = clamp((${MAG_MAX.toFixed(1)} - aMag) / ${(MAG_MAX - MAG_MIN).toFixed(1)}, 0.0, 1.0);
+  float dpr = clamp(uDpr, 1.0, 2.5);
+  float minCorePx = 0.92 * dpr;
   float fovScale = clamp(60.0 / max(15.0, uFovDeg), 0.7, 2.5);
   float magSq = normMag * normMag;
-  float idealCorePx = (0.72 + 2.55 * magSq * sqrt(max(normMag, 0.0))) * fovScale;
-  float corePx = max(${MIN_CORE_PX.toFixed(2)}, idealCorePx);
+  float idealCorePx = (0.62 + 2.15 * magSq * sqrt(max(normMag, 0.0))) * fovScale * dpr;
+  float corePx = max(minCorePx, idealCorePx);
   float energyScale = (idealCorePx / corePx) * (idealCorePx / corePx);
 
   float haloWeight = smoothstep(0.45, 0.95, normMag);
-  float quadRadiusPx = corePx * mix(1.85, 2.35, haloWeight);
+  float quadRadiusPx = corePx * mix(1.45, 1.75, haloWeight);
   vec2 ndcHalf = (vec2(quadRadiusPx) * 2.0) / max(vec2(1.0), uViewportSize);
 
   vec4 clipCenter = projectionMatrix * vec4(viewCenter, 1.0);
@@ -70,34 +71,35 @@ void main() {
   vCoreNorm = (corePx * 0.5) / max(0.001, quadRadiusPx);
   vColor = col;
   vHaloWeight = haloWeight;
-  float baseIntensity = 0.14 + 1.65 * magSq;
-  vBrightness = baseIntensity * vis * energyScale * uExposure * (1.0 + uBlueShift * 0.45);
+  float washDim = 1.0 - clamp(uStarWash, 0.0, 1.0) * 0.85;
+  float baseIntensity = 0.16 + 1.85 * magSq;
+  vBrightness = baseIntensity * vis * energyScale * uExposure * washDim * (1.0 + uBlueShift * 0.45);
 }
 `;
 
 const STAR_FRAG = /* glsl */ `
-precision mediump float;
+precision highp float;
 varying vec3 vColor;
 varying vec2 vLocal;
 varying float vCoreNorm;
 varying float vBrightness;
 varying float vHaloWeight;
 
-${ACES_FILMIC_GLSL}
-
 void main() {
   float r = length(vLocal);
   float u = r / max(0.01, vCoreNorm);
 
-  // Strictly monotonic PSF eliminates the detached bullseye ring artifact on bright stars.
-  float core = exp(-u * u * 2.15);
-  float skirt = 0.08 * exp(-u * 1.55) * vHaloWeight;
-  float edgeFade = 1.0 - smoothstep(0.72, 1.0, r);
+  // Tight sub-pixel Gaussian core with minimal monotonic skirt eliminates soft-blob haze.
+  float core = exp(-u * u * 5.2);
+  float skirt = 0.028 * exp(-u * 3.4) * vHaloWeight;
+  float edgeFade = 1.0 - smoothstep(0.76, 1.0, r);
   float psf = (core + skirt) * edgeFade;
 
-  vec3 hotTint = mix(vColor, vec3(1.0), smoothstep(0.55, 1.0, core) * 0.42);
-  vec3 col = acesFilm(hotTint * (psf * vBrightness));
-  gl_FragColor = vec4(col, 1.0);
+  vec3 hotTint = mix(vColor, vec3(1.0), smoothstep(0.68, 1.0, core) * 0.28);
+  vec3 hdr = hotTint * (psf * vBrightness);
+  // Hue-preserving soft shoulder before AdditiveBlending keeps O/B/K/M spectral tint vibrant.
+  vec3 col = hdr / (1.0 + hdr * 0.22);
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 `;
 
@@ -171,6 +173,8 @@ export class InstancedStarfield {
         uExposure: { value: 1.0 },
         uViewportSize: { value: this.viewport },
         uFovDeg: { value: 60.0 },
+        uDpr: { value: 1.0 },
+        uStarWash: { value: 0.0 },
         uVelDir: { value: this.velDir },
         uBeta: { value: 0 },
         uInvGamma: { value: 1 },
@@ -249,12 +253,18 @@ export class InstancedStarfield {
     exposure: number,
     viewportW: number,
     viewportH: number,
-    fovDeg: number
+    fovDeg: number,
+    dpr = 1.0
   ): void {
     this.material.uniforms.uMagLimit.value = magLimit;
     this.material.uniforms.uExposure.value = exposure;
     this.viewport.set(Math.max(1, viewportW), Math.max(1, viewportH));
     this.material.uniforms.uFovDeg.value = fovDeg;
+    this.material.uniforms.uDpr.value = Math.max(1.0, Math.min(2.5, dpr));
+  }
+
+  setStarWash(wash: number): void {
+    this.material.uniforms.uStarWash.value = Math.max(0, Math.min(1, wash));
   }
 
   setWarp(warp: RelativisticWarpState): void {

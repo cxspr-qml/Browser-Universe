@@ -93,3 +93,15 @@ export const RIM_MIN_THROTTLE = 0.90;
 export const SKIP_INTERVAL_S = 38;
 export const ARRIVAL_THROTTLE_MAX = 0.84;
 export const EXPAND_DURATION_S = 2.4;
+
+export const GRAV_SOI_PLANET_MULT = 10.0;
+export const GRAV_SOI_STAR_MULT = 10.0;
+export const GRAV_SOI_MOON_MULT = 8.0;
+export const GRAV_PLANET_MU_FACTOR = 0.45;
+export const GRAV_STAR_K = 0.22;
+export const LANDING_BRAKE_RATIO = 0.18;
+export const LANDING_TOUCHDOWN_V_U = 4.0;
+export const LANDING_BRAKE_RATE = 7.0;
+export const STELLAR_SKIM_RATIO = 1.08;
+export const STELLAR_SKIM_CUSHION_H = 0.22;
+

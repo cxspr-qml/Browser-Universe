@@ -20,7 +20,10 @@ const SQRT3_3_HALF = (3 * Math.sqrt(3)) / 2;
 const PHOTON_SPHERE_U = 2 / 3;
 const MAX_BETA = 0.99;
 const MAX_BETA_VIS = 0.78;
-const BETA_VIS_SCALE = 0.42;
+const REL_GATE_LO = 0.10;
+const REL_GATE_HI = 0.28;
+const FOV_GATE_LO = 0.15;
+const FOV_GATE_HI = 0.40;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -81,13 +84,14 @@ export function computeRelativisticWarpState(
   out: RelativisticWarpState
 ): RelativisticWarpState {
   const beta = Math.min(MAX_BETA, (Math.max(0, speed) / Math.max(1e-3, cruiseMax)) * MAX_BETA);
-  // Saturate optical aberration at 0.78 so ~11% of the celestial sphere remains visible aft.
-  const betaVis = Math.min(MAX_BETA_VIS, MAX_BETA_VIS * Math.tanh(beta / BETA_VIS_SCALE));
+  // Zero sky shrinking below 0.10c; exact Lorentz aberration from 0.28c to 0.78c keeps ~11% sky aft.
+  const relGate = smoothstep(REL_GATE_LO, REL_GATE_HI, beta);
+  const betaVis = Math.min(MAX_BETA_VIS, relGate * beta);
   out.beta = beta;
   out.invGamma = Math.sqrt(Math.max(1e-4, 1 - beta * beta));
   out.betaVis = betaVis;
   out.invGammaVis = Math.sqrt(Math.max(1e-4, 1 - betaVis * betaVis));
-  out.fovBoostDeg = 16.0 * beta * beta;
+  out.fovBoostDeg = 16.0 * smoothstep(FOV_GATE_LO, FOV_GATE_HI, beta) * beta * beta;
 
   const vLenSq = velX * velX + velY * velY + velZ * velZ;
   if (vLenSq > 1e-12) {

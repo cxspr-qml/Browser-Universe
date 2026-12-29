@@ -5,7 +5,7 @@ import type { ControlInput, Vec3d } from '../types/space';
 import {
   AU_TO_U, BH_LOCK_RATIO, CRUISE_BASE, CRUISE_MAX, CRUISE_SLOPE, EXPAND_DURATION_S,
   RIM_EXIT_MAX_AU, RIM_EXIT_MIN_AU, SKIP_INTERVAL_S, SOI_BLEND_INNER, SOI_ORBIT_MULT, SOI_RADIUS_MULT,
-  SOLAR_AU_SLOTS, STAR_FLOOR_GIANT_U, STAR_FLOOR_U, SURFACE_CLEARANCE_U, SURGE_DURATION_S,
+  SOLAR_AU_SLOTS, SURFACE_CLEARANCE_U, SURGE_DURATION_S,
 } from './constants';
 import { evalBiomeHeight } from './biomeHeight';
 import {
@@ -143,11 +143,11 @@ test('co-moving SOI applies exact analytic frame displacement across inner, mid,
 test('ship-only gravity accelerates ship while leaving stars and planets strictly analytic over 600s', () => {
   const sys = generateSystemFromCoords(14, -3, 8, 'single');
   const star = sys.stars[0]; const pl = sys.planets[0];
-  const floorU = star.isGiant ? STAR_FLOOR_GIANT_U : STAR_FLOOR_U;
+  const barrierR = star.radius * 1.08;
   const state = createShipStateForSystem(sys);
   const plPosBefore: Vec3d = { x: 0, y: 0, z: 0 };
   pl.getPosition(600, plPosBefore);
-  state.posX = star.radius + 1000; state.posY = 0; state.posZ = 0;
+  state.posX = star.radius * 1.5; state.posY = 0; state.posZ = 0;
   let fellFast = false;
   for (let i = 0; i < 600 / 0.05; i++) {
     stepFlightPhysics(state, IDLE_INPUT, sys, i * 0.05, 0.05);
@@ -160,7 +160,7 @@ test('ship-only gravity accelerates ship while leaving stars and planets strictl
   assert.equal(plPosAfter.x, plPosBefore.x); assert.equal(plPosAfter.y, plPosBefore.y); assert.equal(plPosAfter.z, plPosBefore.z);
   assert.ok(state.gravG > 0 && state.gravG <= MAX_GRAV_G + 1e-6);
   assert.ok(fellFast); assert.equal(state.cushionActive, true);
-  assertClose(Math.hypot(state.posX, state.posY, state.posZ), star.radius + floorU, 1e-3);
+  assertClose(Math.hypot(state.posX, state.posY, state.posZ), barrierR, 1e-3);
   assert.ok(Number.isFinite(state.posX) && Number.isFinite(state.posY) && Number.isFinite(state.posZ));
 });
 
@@ -179,12 +179,11 @@ test('black hole updates starLightDir toward origin and zero-distance heat push 
   assertClose(bhState.starLightDirX, 0, 1e-5); assertClose(bhState.starLightDirY, 0, 1e-5); assertClose(bhState.starLightDirZ, -1, 1e-5);
 
   const starSys = generateSystemFromCoords(14, -3, 8, 'single'), star = starSys.stars[0], starState = createShipStateForSystem(starSys);
-  const floorU = star.isGiant ? STAR_FLOOR_GIANT_U : STAR_FLOOR_U;
   starState.posX = 0; starState.posY = 0; starState.posZ = 0;
   stepFlightPhysics(starState, IDLE_INPUT, starSys, 0, 0.016);
   assert.equal(starState.cushionActive, true);
   assert.ok(Number.isFinite(starState.posX) && Number.isFinite(starState.posY) && Number.isFinite(starState.posZ));
-  assertClose(Math.hypot(starState.posX, starState.posY, starState.posZ), star.radius + floorU, 1e-4);
+  assertClose(Math.hypot(starState.posX, starState.posY, starState.posZ), star.radius * 1.08, 1e-3);
 });
 
 for (const baseFov of [60, 68]) {

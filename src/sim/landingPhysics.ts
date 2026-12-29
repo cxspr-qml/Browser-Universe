@@ -183,14 +183,12 @@ export function applyCaptureThrustModel(
   outG: { x: number; y: number; z: number }
 ): number {
   outG.x = gx; outG.y = gy; outG.z = gz;
-  if (cand.kind === 'none' || cand.isGas) return CAPTURE_NONE;
+  if (cand.kind === 'none' || cand.isGas || cand.kind === 'star') return CAPTURE_NONE;
   const nx = cand.nx, ny = cand.ny, nz = cand.nz;
   const gravN = gx * nx + gy * ny + gz * nz;
   if (!surging && (!engineOn || rawThrottle <= LANDING_PARK_THROTTLE)) return CAPTURE_PARK;
 
-  const isStar = cand.kind === 'star';
-  const vtolThreshold = isStar ? 0.495 : LANDING_APPROACH_THROTTLE;
-  if (!surging && rawThrottle <= vtolThreshold) {
+  if (!surging && rawThrottle <= LANDING_APPROACH_THROTTLE) {
     const comp = 1 - smoothstep(cand.captureAlt * 0.85, cand.captureAlt, Math.max(0, cand.alt));
     if (gravN < 0) {
       outG.x = gx - nx * gravN * comp; outG.y = gy - ny * gravN * comp; outG.z = gz - nz * gravN * comp;
@@ -204,8 +202,7 @@ export function applyCaptureThrustModel(
   }
 
   const liftFrac = surging ? 1.0
-    : isStar ? Math.max(0.25, (rawThrottle - 0.45) / 0.54)
-      : Math.max(0.15, (rawThrottle - LANDING_APPROACH_THROTTLE) / (0.99 - LANDING_APPROACH_THROTTLE));
+    : Math.max(0.15, (rawThrottle - LANDING_APPROACH_THROTTLE) / (0.99 - LANDING_APPROACH_THROTTLE));
   if (gravN < 0) { outG.x = gx - nx * gravN; outG.y = gy - ny * gravN; outG.z = gz - nz * gravN; }
   const liftAccel = Math.max(Math.abs(gravN) * 0.65, 220) * (0.45 + 1.2 * liftFrac);
   vel.x += nx * liftAccel * dt; vel.y += ny * liftAccel * dt; vel.z += nz * liftAccel * dt;

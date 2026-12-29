@@ -15,19 +15,14 @@ export interface PlanetPipItem {
 
 export interface PlanetPipsHandle {
   update: (items: readonly PlanetPipItem[], visible: boolean) => void;
+  setConsoleRect?: (x: number, y: number, w: number, h: number) => void;
 }
 
-interface PlanetPipsProps {
-  defaultVisible?: boolean;
-}
-
+interface PlanetPipsProps { defaultVisible?: boolean; }
+interface ConsoleRect { x: number; y: number; w: number; h: number; }
 interface PipSlotRefs {
-  root: HTMLDivElement | null;
-  dot: HTMLSpanElement | null;
-  arrow: HTMLSpanElement | null;
-  tag: HTMLSpanElement | null;
-  pillActive: boolean;
-  flipped: boolean;
+  root: HTMLDivElement | null; dot: HTMLSpanElement | null; arrow: HTMLSpanElement | null;
+  tag: HTMLSpanElement | null; pillActive: boolean; flipped: boolean;
 }
 
 const MAX_PIPS = 10;
@@ -35,14 +30,23 @@ const PAD_X = 22;
 const PAD_TOP = 30;
 const PAD_BOTTOM_MOBILE = 178;
 const PAD_BOTTOM_WIDE = 148;
+const CONSOLE_MARGIN = 8;
 const PILL_CLS = 'bg-slate-950/70 border border-sky-300/35 px-1.5 py-[1px] rounded-sm';
 const BASE_TAG_CLS = 'pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap font-mono text-[8px] font-semibold tracking-wide drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]';
 const PILL_TAG_CLS = `${BASE_TAG_CLS} ${PILL_CLS}`;
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
+function resolveDefaultConsoleRect(vw: number, vh: number, out: ConsoleRect): void {
+  if (vw < 640) { out.x = vw * 0.08; out.y = vh * 0.56; out.w = vw * 0.84; out.h = vh * 0.22; }
+  else if (vw < vh) { out.x = vw * 0.17; out.y = vh * 0.58; out.w = vw * 0.66; out.h = vh * 0.24; }
+  else { out.x = vw * 0.30; out.y = vh * 0.62; out.w = vw * 0.40; out.h = vh * 0.30; }
+}
+
 export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(
   function PlanetPips({ defaultVisible = true }, ref) {
     const containerRef = useRef<HTMLDivElement | null>(null);
+    const customRectRef = useRef<ConsoleRect>({ x: 0, y: 0, w: 0, h: 0 });
+    const activeRectRef = useRef<ConsoleRect>({ x: 0, y: 0, w: 0, h: 0 });
     const slotsRef = useRef<PipSlotRefs[]>(
       Array.from({ length: MAX_PIPS }, () => ({
         root: null, dot: null, arrow: null, tag: null, pillActive: false, flipped: false,
@@ -50,6 +54,14 @@ export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(
     );
 
     useImperativeHandle(ref, () => ({
+      setConsoleRect(x: number, y: number, w: number, h: number): void {
+        const r = customRectRef.current;
+        if (w > 0 && h > 0 && Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h)) {
+          r.x = x; r.y = y; r.w = w; r.h = h;
+        } else {
+          r.x = 0; r.y = 0; r.w = 0; r.h = 0;
+        }
+      },
       update(items: readonly PlanetPipItem[], visible: boolean): void {
         const container = containerRef.current;
         if (!container) return;
@@ -61,13 +73,19 @@ export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(
         const vh = window.innerHeight || 844;
         const maxX = Math.max(PAD_X, vw - PAD_X);
         const maxY = Math.max(PAD_TOP, vh - (vw < 640 ? PAD_BOTTOM_MOBILE : PAD_BOTTOM_WIDE));
-        const cx = vw * 0.5;
-        const cy = vh * 0.45;
+        const cx = vw * 0.5, cy = vh * 0.45;
         const count = Math.min(MAX_PIPS, items.length);
+        const custom = customRectRef.current, rect = activeRectRef.current;
+        if (custom.w > 0 && custom.h > 0) {
+          rect.x = custom.x; rect.y = custom.y; rect.w = custom.w; rect.h = custom.h;
+        } else {
+          resolveDefaultConsoleRect(vw, vh, rect);
+        }
+        const rx0 = rect.x - CONSOLE_MARGIN, rx1 = rect.x + rect.w + CONSOLE_MARGIN;
+        const ry0 = rect.y - CONSOLE_MARGIN, ry1 = rect.y + rect.h + CONSOLE_MARGIN;
 
         for (let i = 0; i < MAX_PIPS; i++) {
-          const slot = slotsRef.current[i];
-          const root = slot.root;
+          const slot = slotsRef.current[i], root = slot.root;
           if (!root) continue;
           if (i >= count) {
             if (root.style.display !== 'none') root.style.display = 'none';
@@ -76,10 +94,10 @@ export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(
 
           const item = items[i];
           if (root.style.display !== 'flex') root.style.display = 'flex';
-          const sx = clamp(item.x, PAD_X, maxX);
-          const sy = clamp(item.y, PAD_TOP, maxY);
+          const sx = clamp(item.x, PAD_X, maxX), sy = clamp(item.y, PAD_TOP, maxY);
+          const inConsole = sx >= rx0 && sx <= rx1 && sy >= ry0 && sy <= ry1;
           root.style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0) translate(-50%,-50%)`;
-          const op = item.active ? '0.88' : item.clustered ? '0.78' : item.offscreen ? '0.36' : '0.52';
+          const op = inConsole ? '0.14' : item.active ? '0.88' : item.clustered ? '0.78' : item.offscreen ? '0.36' : '0.52';
           if (root.style.opacity !== op) root.style.opacity = op;
 
           if (slot.dot) {
@@ -90,7 +108,6 @@ export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(
               ? `0 0 0 1px rgba(125,211,252,0.85),0 0 8px ${item.color}`
               : '0 0 0 1px rgba(15,23,42,0.7)';
           }
-
           if (slot.arrow) {
             if (item.offscreen) {
               const ang = Math.atan2(item.y - cy, item.x - cx);
@@ -101,11 +118,10 @@ export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(
               slot.arrow.style.display = 'none';
             }
           }
-
           const tag = slot.tag;
           if (tag) {
             const isCluster = Boolean(item.clustered);
-            const showTag = !item.hideLabel && (item.active || isCluster || !item.offscreen);
+            const showTag = !inConsole && !item.hideLabel && (item.active || isCluster || !item.offscreen);
             if (!showTag) {
               if (tag.style.display !== 'none') tag.style.display = 'none';
               continue;
@@ -121,7 +137,6 @@ export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(
             if (tag.textContent !== text) tag.textContent = text;
             const fg = item.active || isCluster ? '#e0f2fe' : 'rgba(203,213,225,0.72)';
             if (tag.style.color !== fg) tag.style.color = fg;
-            // Flip tag inward near the right edge so labels stay inside safe bounds.
             const flip = sx > vw - 130;
             if (flip !== slot.flipped) {
               slot.flipped = flip;
@@ -157,11 +172,7 @@ export const PlanetPips = forwardRef<PlanetPipsHandle, PlanetPipsProps>(
               className="pointer-events-none absolute left-1/2 top-1/2 -mt-[3px] h-0 w-0 border-y-[3px] border-l-[5px] border-y-transparent"
               style={{ display: 'none', transformOrigin: '0 50%' }}
             />
-            <span
-              ref={(el) => { slotsRef.current[i].tag = el; }}
-              className={BASE_TAG_CLS}
-              style={{ left: '9px' }}
-            />
+            <span ref={(el) => { slotsRef.current[i].tag = el; }} className={BASE_TAG_CLS} style={{ left: '9px' }} />
           </div>
         ))}
       </div>

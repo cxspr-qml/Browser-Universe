@@ -192,7 +192,7 @@ export class UniverseEngine {
     if (snap.rebuildLandmarksNow) this.landmarks.rebuild(this.system.seed, this.sky.getGalacticNormal());
 
     const s = this.state, targetFov = w.fov + (w.phase === 'idle' ? this.warpState.fovBoostDeg : 0);
-    if (Math.abs(this.spaceCamera.fov - targetFov) > 0.05) { this.spaceCamera.fov = targetFov; this.spaceCamera.updateProjectionMatrix(); }
+    if (Math.abs(this.spaceCamera.fov - targetFov) > 0.001) { this.spaceCamera.fov = targetFov; this.spaceCamera.updateProjectionMatrix(); }
     if (this.flashEl) this.flashEl.style.opacity = w.flashAlpha > 0.005 ? w.flashAlpha.toFixed(3) : '0';
 
     const g = updateDominantGlare(this.system, this.simTime, s.posX, s.posY, s.posZ, this.scratchCamFwd, this.scratchWp, this.scratchStarDir, this.glareState);
@@ -205,7 +205,7 @@ export class UniverseEngine {
     this.streaks.update(dt, s.velX, s.velY, s.velZ, s.relSpeed, this.warpState.beta, s.beta, this.spaceCamera.quaternion, w.streakStrength * 0.6);
     const ws = this.warpState, ir = this.interstellarRender, isCruise = applyCruisePinpoints(ir, snap, ws.velDirX, ws.velDirY, ws.velDirZ);
     this.outerRimField.update(s.posX, s.posY, s.posZ, ws.velDirX, ws.velDirY, ws.velDirZ, ws.beta, this.elapsed, isCruise ? 0 : snap.rimBlend);
-    this.sysRenderer.update(s.posX, s.posY, s.posZ, this.spaceCamera.quaternion, this.simTime, this.elapsed, dt, viewPxH, targetFov, viewPxW / viewPxH, ws, ir);
+    this.sysRenderer.update(s.posX, s.posY, s.posZ, this.spaceCamera.quaternion, this.simTime, this.elapsed, dt, viewPxH, this.spaceCamera.fov, viewPxW / viewPxH, ws, ir);
     this.scratchStarCol[0] = s.starLightR; this.scratchStarCol[1] = s.starLightG; this.scratchStarCol[2] = s.starLightB;
     this.bodyEnv.update(dt, this.elapsed % 600, s.posX, s.posY, s.posZ, this.spaceCamera.quaternion, this.system, this.simTime, this.scratchStarDir, this.scratchStarCol, isCruise, w.phase === 'idle', this.onThunder);
     const st0 = this.system.stars[0]?.lightColor;

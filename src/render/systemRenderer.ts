@@ -118,7 +118,7 @@ export class SystemRenderer {
     const tWrap = elapsed % 1000, starExp = 1.0 + (1.0 - Math.min(1, this.exposure)) * 0.55;
     this.starAWorld.x = this.starAWorld.y = this.starAWorld.z = this.starBWorld.x = this.starBWorld.y = this.starBWorld.z = 0;
     let bestNearMesh: THREE.Mesh | null = null, bestAng = NEAR_ANG_SIN;
-    let domIdx = -1, domHR = 999, domDist = 1, domR = 0, domX = 0, domY = 0, domZ = 0, domEffScale = 0;
+    let domIdx = -1, domHR = 999, domDist = 1, domR = 0, domX = 0, domY = 0, domZ = 0, domEffScale = 0, domRx = 0, domRy = 0, domRz = 0;
 
     for (let i = 0; i < this.starNodes.length; i++) {
       const sn = this.starNodes[i]; sn.body.getPosition(simTime, this.wpA);
@@ -131,7 +131,7 @@ export class SystemRenderer {
       if (sAng > bestAng) { bestAng = sAng; bestNearMesh = sn.surface; }
       const sTp = applyWarpExpand(this.cp, warp, hR < 0.8, this.abDir, ePos, origRx, origRy, origRz);
       const sEffScale = this.cp.scale * sTp * eScale;
-      if (i === domIdx) domEffScale = sEffScale;
+      if (i === domIdx) { domEffScale = sEffScale; domRx = this.cp.rx; domRy = this.cp.ry; domRz = this.cp.rz; }
       sn.group.visible = eScale > 0.001;
       sn.group.position.set(this.cp.rx, this.cp.ry, this.cp.rz); sn.group.scale.setScalar(sn.body.radius * sEffScale);
       sn.surface.rotation.y += sn.body.spinSpeed * dt; sn.surfaceMat.uniforms.uTime.value = tWrap;
@@ -160,8 +160,9 @@ export class SystemRenderer {
         this.promStarIdx = domIdx;
         this.prominences.configure(dom.radius, dom.seed, dom.coreColor, dom.coronaColor, dom.cls, dom.isGiant);
       }
+      this.starNodes[domIdx].prom.visible = false;
       this.prominences.setVisible(true);
-      this.prominences.update(camX, camY, camZ, domX, domY, domZ, dom.radius, elapsed, domEffScale);
+      this.prominences.update(domRx, domRy, domRz, dom.radius * domEffScale, tWrap, domHR);
     } else {
       this.prominences.setVisible(false);
     }

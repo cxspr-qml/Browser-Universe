@@ -1,5 +1,5 @@
 import { applyPass15Preset } from '../engine/labBridge';
-import type { LabEngineHost, LabTabId, Pass15LabHandle, Pass15PresetId } from './labTypes';
+import type { LabEngineHost, LabPresetDef, LabTabId, Pass15LabHandle, Pass15PresetId } from './labTypes';
 import {
   LAB_BADGE_CSS, LAB_BTN_BASE_CSS, LAB_DRAWER_CSS, LAB_GRID_CSS,
   LAB_ROOT_CSS, LAB_STATUS_CSS, LAB_TAB_BAR_CSS, LAB_TOGGLE_CSS, LAB_TOP_ROW_CSS, LAB_TOUR_CSS,
@@ -12,6 +12,9 @@ interface LabApi {
   list: () => readonly Pass15PresetId[];
   current: () => Pass15PresetId | null;
   tab: (id: LabTabId) => void;
+  getPresetMeta: (id: Pass15PresetId) => LabPresetDef | undefined;
+  triggerEscape: () => boolean;
+  triggerWormholeTransit: () => boolean;
 }
 
 declare global {
@@ -203,6 +206,9 @@ export function mountPass15Lab(host: LabEngineHost): Pass15LabHandle {
     list: () => LAB_PRESETS.map((p) => p.id),
     current: () => current,
     tab: renderTab,
+    getPresetMeta: (id) => LAB_PRESETS.find((p) => p.id === id),
+    triggerEscape: () => host.triggerEscape?.() ?? false,
+    triggerWormholeTransit: () => host.triggerWormholeTransit?.() ?? false,
   };
   window.__pass15Lab = api;
   window.__pass12Lab = api;

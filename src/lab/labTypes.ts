@@ -16,7 +16,9 @@ export type Pass15PresetId =
   | 'dive-ICE_DIAMOND' | 'dive-GAS_MUSHBALL' | 'dive-HOT_SILICATE' | 'dive-UHT_IRON'
   | 'dive-LAVA_ROCK' | 'dive-SUPER_VENUS' | 'dive-CRYO_TITAN'
   | 'opt-009c' | 'opt-020c' | 'opt-095c'
-  | 'bh-dormant' | 'bh-xray'
+  | 'bh-dormant' | 'bh-gargantua' | 'bh-agn' | 'bh-xray'
+  | 'bh-int-archive' | 'bh-int-fold' | 'bh-int-core'
+  | 'ellis-wormhole' | 'rocky-sky-sunset' | 'hero-landmarks'
   | 'lm-spiral-galaxy' | 'lm-globular-cluster' | 'lm-ring-nebula'
   | 'lm-horsehead-nebula' | 'lm-pillars-of-creation' | 'lm-crab-nebula' | 'lm-einstein-ring'
   | 'gal-home' | 'gal-arm-ob' | 'gal-dense-core' | 'gal-extreme-core' | 'gal-halo' | 'gal-void'
@@ -60,6 +62,8 @@ export interface LabEngineHost {
   installCoords: (gx: number, gy: number, gz: number) => StarSystem;
   syncAfterLabJump: () => void;
   getTelemetry?: () => LabTelemetrySnapshot;
+  triggerEscape?: () => boolean;
+  triggerWormholeTransit?: () => boolean;
 }
 
 export interface Pass15LabHandle {

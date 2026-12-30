@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  BH_SEEDS, BINARY_SEEDS, BIOME_SEEDS, DIVE_SEEDS, GALACTIC_SEEDS, LANDMARK_SEEDS, SCALE_SEEDS, STAR_SEEDS,
+  BH_SEEDS, BINARY_SEEDS, BIOME_SEEDS, DIVE_SEEDS, FUTURE_BADGES, GALACTIC_SEEDS,
+  LAB_PRESETS, LANDMARK_SEEDS, SCALE_SEEDS, STAR_SEEDS,
 } from '../lab/seedBank';
 import { resolveDiveBiome } from '../render/stormDiveBiomes';
 import type { LandmarkType } from '../shaders/deepSkyLandmarks';
@@ -160,4 +161,29 @@ test('seedBank GALACTIC_SEEDS match expected cosmic regions, badges, and cluster
   const voidG = sampleGalacticField(...GALACTIC_SEEDS.void);
   assert.equal(voidG.region, 'void');
   assert.ok(voidG.voidFactor > 0.9 && voidG.neighbors.length > 0);
+});
+
+test('Tab 5 BH/Sky presets are unlocked and only Android Pilot remains scheduled for Pass 18', () => {
+  const skyIds = new Set(LAB_PRESETS.filter((p) => p.tab === 'sky').map((p) => p.id));
+  const required = [
+    'bh-dormant', 'bh-gargantua', 'bh-agn', 'bh-xray',
+    'bh-int-archive', 'bh-int-fold', 'bh-int-core',
+    'ellis-wormhole', 'rocky-sky-sunset', 'hero-landmarks',
+    'lm-spiral-galaxy', 'lm-globular-cluster', 'lm-ring-nebula',
+    'lm-horsehead-nebula', 'lm-pillars-of-creation', 'lm-crab-nebula', 'lm-einstein-ring',
+  ];
+  for (const id of required) assert.ok(skyIds.has(id as typeof LAB_PRESETS[number]['id']), `missing Tab 5 preset ${id}`);
+
+  assert.equal(FUTURE_BADGES.length, 1);
+  assert.equal(FUTURE_BADGES[0].label, 'Android Pilot');
+  assert.equal(FUTURE_BADGES[0].note, 'Scheduled: Pass 18');
+  assert.ok(!FUTURE_BADGES.some((b) => b.label === 'Wormhole Transit' || b.label === '3-Layer BH Interior'));
+
+  const inBox = (c: readonly [number, number, number]): boolean =>
+    c[0] >= 10 && c[0] <= 44 && c[1] >= -12 && c[1] <= -8 && c[2] === 4;
+  for (const c of Object.values(STAR_SEEDS)) assert.ok(inBox(c), `STAR_SEEDS outside box: ${c}`);
+  for (const c of Object.values(BINARY_SEEDS)) assert.ok(inBox(c), `BINARY_SEEDS outside box: ${c}`);
+  for (const e of Object.values(BIOME_SEEDS)) assert.ok(inBox(e.coords), `BIOME_SEEDS outside box: ${e.coords}`);
+  for (const c of Object.values(LANDMARK_SEEDS)) assert.ok(inBox(c), `LANDMARK_SEEDS outside box: ${c}`);
+  assert.ok(inBox(BH_SEEDS.dormant), `BH_SEEDS.dormant outside box: ${BH_SEEDS.dormant}`);
 });

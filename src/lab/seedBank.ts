@@ -129,7 +129,15 @@ export const LAB_PRESETS: readonly LabPresetDef[] = [
   { id: 'opt-095c', tab: 'optics', label: 'SR 0.95c' },
 
   { id: 'bh-dormant', tab: 'sky', label: 'Dormant BH' },
+  { id: 'bh-gargantua', tab: 'sky', label: 'Gargantua BH' },
+  { id: 'bh-agn', tab: 'sky', label: 'AGN Torus' },
   { id: 'bh-xray', tab: 'sky', label: 'X-Ray BH' },
+  { id: 'bh-int-archive', tab: 'sky', label: 'BH Interior: Archive' },
+  { id: 'bh-int-fold', tab: 'sky', label: 'BH Interior: Fold' },
+  { id: 'bh-int-core', tab: 'sky', label: 'BH Interior: Deep Core' },
+  { id: 'ellis-wormhole', tab: 'sky', label: 'Ellis Wormhole' },
+  { id: 'rocky-sky-sunset', tab: 'sky', label: 'Rocky Sky Sunset' },
+  { id: 'hero-landmarks', tab: 'sky', label: 'Hero Landmarks' },
   { id: 'lm-spiral-galaxy', tab: 'sky', label: 'Spiral Gal.' },
   { id: 'lm-globular-cluster', tab: 'sky', label: 'Globular' },
   { id: 'lm-ring-nebula', tab: 'sky', label: 'Ring Neb.' },
@@ -149,7 +157,5 @@ export const LAB_PRESETS: readonly LabPresetDef[] = [
 ];
 
 export const FUTURE_BADGES: readonly LabFutureBadge[] = [
-  { tab: 'sky', label: 'Wormhole Transit', note: 'Scheduled: Pass 17' },
-  { tab: 'sky', label: '3-Layer BH Interior', note: 'Scheduled: Pass 17' },
-  { tab: 'ship', label: 'Android Pilot', note: 'Scheduled: Pass 17' },
+  { tab: 'ship', label: 'Android Pilot', note: 'Scheduled: Pass 18' },
 ];

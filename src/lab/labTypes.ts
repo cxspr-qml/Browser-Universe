@@ -22,7 +22,8 @@ export type Pass15PresetId =
   | 'lm-spiral-galaxy' | 'lm-globular-cluster' | 'lm-ring-nebula'
   | 'lm-horsehead-nebula' | 'lm-pillars-of-creation' | 'lm-crab-nebula' | 'lm-einstein-ring'
   | 'gal-home' | 'gal-arm-ob' | 'gal-dense-core' | 'gal-extreme-core' | 'gal-halo' | 'gal-void'
-  | 'rear-stickers';
+  | 'rear-stickers'
+  | 'android-pilot-1p' | 'android-charging' | 'android-charging-1p' | 'android-eva-tether';
 
 export interface LabPresetDef {
   readonly id: Pass15PresetId;

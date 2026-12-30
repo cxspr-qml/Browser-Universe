@@ -154,8 +154,10 @@ export const LAB_PRESETS: readonly LabPresetDef[] = [
   { id: 'gal-void', tab: 'galactic', label: 'Void' },
 
   { id: 'rear-stickers', tab: 'ship', label: 'Rear Stickers' },
+  { id: 'android-pilot-1p', tab: 'ship', label: 'Android 1P' },
+  { id: 'android-charging', tab: 'ship', label: 'Charging 3P' },
+  { id: 'android-charging-1p', tab: 'ship', label: 'Charging 1P' },
+  { id: 'android-eva-tether', tab: 'ship', label: 'EVA Tether' },
 ];
 
-export const FUTURE_BADGES: readonly LabFutureBadge[] = [
-  { tab: 'ship', label: 'Android Pilot', note: 'Scheduled: Pass 18' },
-];
+export const FUTURE_BADGES: readonly LabFutureBadge[] = [];

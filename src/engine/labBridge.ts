@@ -9,9 +9,14 @@ import { forceEnterBhInterior } from '../sim/bhPhysics';
 import { AU_TO_U, CRUISE_MAX, STELLAR_SKIM_RATIO } from '../sim/constants';
 import { getPlanetContactRadius, isGasPlanet } from '../sim/landingPhysics';
 import type { BhVariant, PlanetBiome, PlanetBody, ShipState, StarSystem, Vec3d, WormholeSpec } from '../types/space';
+import {
+  registerLabShipHooks, resetHumanoidToPilot, tryApplyShipPreset,
+  type LabShipHooks,
+} from './labBridgeShip';
 import { applySkyPreset } from './labBridgeSky';
 
-export type { LabEngineHost, Pass15PresetId };
+export type { LabEngineHost, LabShipHooks, Pass15PresetId };
+export { registerLabShipHooks };
 
 export interface LabSkyHooks {
   setBhVariant: (variant: BhVariant) => void;
@@ -253,7 +258,14 @@ function tryApplySkyTab(host: LabEngineHost, id: Pass15PresetId): string | null 
     : (SKY_LABELS[id] ?? id.toUpperCase());
 }
 
+function syncRearLook(host: LabEngineHost): void {
+  const fl = host.getFreeLook(); fl.setLookAngles(Math.PI, 0); fl.quat.setFromEuler(_rearEuler);
+}
+
 export function applyPass15Preset(host: LabEngineHost, id: Pass15PresetId): string {
+  const shipLabel = tryApplyShipPreset(host, id, stopShip, exitBhInteriorState, syncRearLook);
+  if (shipLabel !== null) return shipLabel;
+  resetHumanoidToPilot(host);
   const skyLabel = tryApplySkyTab(host, id);
   if (skyLabel !== null) return skyLabel;
   exitBhInteriorState(host.getState());
@@ -265,18 +277,9 @@ export function applyPass15Preset(host: LabEngineHost, id: Pass15PresetId): stri
   if (id === 'gal-void') return placeAtGalactic(host, GALACTIC_SEEDS.void, 'VOID', 'core');
   if (id === 'star-skim') return placeAtStar(host, STAR_SEEDS.G, '1.001R SKIM', true);
   if (id === 'star-giant') return placeAtStar(host, STAR_SEEDS.giant, 'GIANT');
-  if (id.startsWith('star-')) {
-    const cls = id.slice(5) as 'O' | 'B' | 'A' | 'F' | 'G' | 'K' | 'M';
-    return placeAtStar(host, STAR_SEEDS[cls], `${cls}-STAR`);
-  }
-  if (id.startsWith('bin-')) {
-    const pair = id.slice(4) as 'BK' | 'AM' | 'OG' | 'FK';
-    return placeAtBinary(host, BINARY_SEEDS[pair], pair);
-  }
-  if (id.startsWith('biome-')) {
-    const b = id.slice(6) as PlanetBiome;
-    return placeAtPlanet(host, BIOME_SEEDS[b].coords, BIOME_SEEDS[b].planetId, b.toUpperCase());
-  }
+  if (id.startsWith('star-')) return placeAtStar(host, STAR_SEEDS[id.slice(5) as 'O' | 'B' | 'A' | 'F' | 'G' | 'K' | 'M'], `${id.slice(5)}-STAR`);
+  if (id.startsWith('bin-')) return placeAtBinary(host, BINARY_SEEDS[id.slice(4) as 'BK' | 'AM' | 'OG' | 'FK'], id.slice(4));
+  if (id.startsWith('biome-')) { const b = id.slice(6) as PlanetBiome; return placeAtPlanet(host, BIOME_SEEDS[b].coords, BIOME_SEEDS[b].planetId, b.toUpperCase()); }
   if (id === 'rocky-large') return placeAtPlanet(host, SCALE_SEEDS.rockyLarge.coords, SCALE_SEEDS.rockyLarge.planetId, 'LARGE ROCKY', 2.8);
   if (id === 'rocky-small') return placeAtPlanet(host, SCALE_SEEDS.rockySmall.coords, SCALE_SEEDS.rockySmall.planetId, 'SMALL ROCKY', 3.4);
   if (id === 'ringed-giant') return placeAtPlanet(host, SCALE_SEEDS.ringedGiant.coords, SCALE_SEEDS.ringedGiant.planetId, 'RINGED GIANT');
@@ -287,11 +290,6 @@ export function applyPass15Preset(host: LabEngineHost, id: Pass15PresetId): stri
   if (id.startsWith('dive-')) return placeAtDive(host, id.slice(5));
   if (id === 'opt-009c') return placeAtOptics(host, 0.09);
   if (id === 'opt-020c') return placeAtOptics(host, 0.20);
-  if (id === 'opt-095c') return placeAtOptics(host, 0.95);
-  stopShip(host, host.getState());
-  const fl = host.getFreeLook(); fl.setLookAngles(Math.PI, 0); fl.quat.setFromEuler(_rearEuler);
-  host.syncAfterLabJump();
-  return 'REAR STICKERS';
+  return placeAtOptics(host, 0.95);
 }
-
 export const applyPass12Preset = applyPass15Preset;

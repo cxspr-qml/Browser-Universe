@@ -5,6 +5,7 @@ import {
   type FlightButtonState,
 } from '../cockpit/aether/aetherTypes';
 import { buildAetherObservatory, type AetherObservatoryFullHandle } from '../cockpit/aether/buildAetherObservatory';
+import type { HumanoidState, HumanoidViewMode } from '../cockpit/humanoid/humanoidRig';
 import { MicroImpacts } from '../render/microImpacts';
 import { COCKPIT_FAR, COCKPIT_NEAR } from '../sim/constants';
 import { computeBodyScience, type BodyScienceTelemetry } from '../sim/eclipseMath';
@@ -83,7 +84,7 @@ export class CockpitRig {
       this.screen = this.classic.screen;
     } else {
       this.classic = null;
-      this.aether = buildAetherObservatory();
+      this.aether = buildAetherObservatory(envMap);
       this.root.add(this.aether.root);
       this.screen = {
         setAnisotropy: (n: number): void => { this.aether?.setAnisotropy(n); },
@@ -105,9 +106,14 @@ export class CockpitRig {
   }
 
   setEnvMap(envMap: THREE.CubeTexture): void {
+    if (this.aether) this.aether.setSkyCube(envMap);
     if (!this.classic) return;
     this.classic.glassMaterial.uniforms.uEnvMap.value = envMap;
     this.classic.glassMaterial.uniforms.uHasEnv.value = 1.0;
+  }
+
+  setHumanoidMode(mode: HumanoidState, view: HumanoidViewMode = '1p'): void {
+    this.aether?.setHumanoidMode(mode, view);
   }
 
   setEnvironmentFx(starWash: number, cockpitFlash: number, redLamp: number): void {

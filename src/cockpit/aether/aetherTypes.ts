@@ -59,6 +59,7 @@ export interface AetherHudState {
 
 export interface AetherZoneBHandle {
   readonly group: THREE.Group;
+  getChargingAnchor: () => THREE.Vector3;
   update: (elapsed: number, dt: number, visible: boolean) => void;
   dispose: () => void;
 }

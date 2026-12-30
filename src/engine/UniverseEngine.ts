@@ -30,7 +30,7 @@ import {
 } from './engineHelpers';
 import { ImpactFx } from './impactFx';
 import { InputController } from './InputController';
-import { registerLabSkyHooks } from './labBridge';
+import { registerLabShipHooks, registerLabSkyHooks } from './labBridge';
 import { SkySync } from './skySync';
 
 export class UniverseEngine {
@@ -121,6 +121,7 @@ export class UniverseEngine {
         getTelemetry: () => ({ fps: this.lastFrameMs > 0 ? 1000 / this.lastFrameMs : 0, frameMs: this.lastFrameMs, dpr: this.dprScaler.getCurrent(), beta: this.state.beta, altU: this.state.altToSurface, starHR: this.sysRenderer.getNearestStarHR(), biome: this.state.biomeName || this.state.surfacePhase, cruisePhase: this.interstellar.getPhase(), cockpitDraws: this.cockpitDraws, spaceDraws: this.spaceDraws, region: this.system.galactic?.region, rCore: this.system.galactic?.rCore, voidFactor: this.system.galactic?.voidFactor, sStarCount: this.system.coreCluster?.sStars.length ?? 0 }),
       };
       this.labHost = labHost; registerLabSkyHooks(labHost, { setBhVariant: (v) => this.sysRenderer.setBhVariant(v), ensureWormhole: () => ensureSystemWormhole(this.system), getLandmarkDir: (id) => this.skySync.getLandmarkDir(id) });
+      registerLabShipHooks(labHost, { setHumanoidMode: (m, v) => this.cockpit.setHumanoidMode(m, v), resetShipView: () => this.cockpit.setHumanoidMode('SEATED_PILOT', '1p') });
       void import('../lab/pass15Lab').then((m) => { if (!this.disposed) this.labHandle = m.mountPass15Lab(labHost); });
     }
     this.lastTime = performance.now(); this.tick();
@@ -271,7 +272,7 @@ export class UniverseEngine {
     for (let i = 0; i < this.unsubs.length; i++) this.unsubs[i]();
     this.unsubs.length = 0; this.resizeObserver.disconnect();
     this.canvas.removeEventListener('pointerdown', this.onFirstGesture); this.canvas.removeEventListener('webglcontextlost', this.onContextLost); this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
-    if (this.labHost) { registerLabSkyHooks(this.labHost, null); this.labHost = null; }
+    if (this.labHost) { registerLabSkyHooks(this.labHost, null); registerLabShipHooks(this.labHost, null); this.labHost = null; }
     this.pipsHandle = null; this.leverHandle = null; this.labHandle?.dispose(); this.labHandle = null; this.audio.dispose(); this.freeLook.dispose(); this.input.dispose(); this.cockpit.dispose();
     this.bodyEnv.dispose(); this.sysRenderer.dispose(); this.outerRimField.dispose(); this.orbitalDebris.clear(); this.orbitalDebris.dispose(); this.warpStreaks.dispose(); this.streaks.dispose();
     this.impactFx.dispose(); this.skySync.dispose(); this.renderer.dispose();

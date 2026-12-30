@@ -157,6 +157,8 @@ function buildLoungeChair(uber: UberBatchBuilder, outGroup: THREE.Group): {
   };
 }
 
+const CHARGING_ANCHOR = V(0.58, -0.955, 1.9);
+
 export function buildRearSanctuary(studioMat: THREE.ShaderMaterial, atlasTex: THREE.CanvasTexture): AetherZoneBHandle {
   const group = new THREE.Group(); group.name = 'Aether_ZoneB_RearSanctuary';
   const uber = new UberBatchBuilder();
@@ -171,6 +173,7 @@ export function buildRearSanctuary(studioMat: THREE.ShaderMaterial, atlasTex: TH
   let disposed = false;
   return {
     group,
+    getChargingAnchor: (): THREE.Vector3 => CHARGING_ANCHOR,
     update(elapsed: number, _dt: number, visible: boolean): void {
       if (disposed || !visible) return;
       chair.updatePulse(elapsed); clockAndPlants.update(elapsed); holo.update(elapsed, true);

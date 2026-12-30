@@ -16,6 +16,7 @@ export type { LabEngineHost, Pass15PresetId };
 export interface LabSkyHooks {
   setBhVariant: (variant: BhVariant) => void;
   ensureWormhole: () => WormholeSpec | null;
+  getLandmarkDir?: (id: string) => readonly [number, number, number] | null;
 }
 
 const skyHooksMap = new WeakMap<LabEngineHost, LabSkyHooks>();
@@ -175,7 +176,8 @@ function placeAtLandmark(host: LabEngineHost, type: LandmarkType): string {
   const c = LANDMARK_SEEDS[type];
   host.installCoords(c[0], c[1], c[2]);
   const s = host.getState(); stopShip(host, s);
-  host.syncAfterLabJump();
+  const d = skyHooksMap.get(host)?.getLandmarkDir?.(type);
+  if (d) { s.posX = d[0] * AU_TO_U * 1.5; s.posY = d[1] * AU_TO_U * 1.5; s.posZ = d[2] * AU_TO_U * 1.5; orientWithUp(s, d[0], d[1], d[2], Math.abs(d[1]) > 0.92 ? 1 : 0, Math.abs(d[1]) > 0.92 ? 0 : 1, 0); }
   return `${type} (${c[0]},${c[1]},${c[2]})`;
 }
 
@@ -212,7 +214,7 @@ function placeAtRockySunset(host: LabEngineHost): string {
   s.posX = _wp.x + nx * r; s.posY = _wp.y + ny * r; s.posZ = _wp.z + nz * r;
   orientTangent(s, nx, ny, nz, sx, sy, sz);
   s.inAtmosphere = p.atmoIntensity > 0.05; s.surfacePhase = 'upperAtmo';
-  host.syncAfterLabJump(); return `ROCKY SUNSET @ ${p.name}`;
+  return `ROCKY SUNSET @ ${p.name}`;
 }
 function exitBhInteriorState(s: ShipState): void {
   const bi = s.bhInterior; if (!bi) return;
@@ -243,8 +245,8 @@ function tryApplySkyTab(host: LabEngineHost, id: Pass15PresetId): string | null 
     placeAtLandmark: (lmId) => { label = placeAtLandmark(host, (lmId ?? 'spiral-galaxy') as LandmarkType); },
   });
   if (!handled) return null;
-  if (label) return label;
   host.syncAfterLabJump();
+  if (label) return label;
   const wh = id === 'ellis-wormhole' ? host.getSystem().wormhole : null;
   return id === 'ellis-wormhole'
     ? (wh ? `ELLIS WORMHOLE → (${wh.dstCoords[0]},${wh.dstCoords[1]},${wh.dstCoords[2]})` : 'ELLIS WORMHOLE')

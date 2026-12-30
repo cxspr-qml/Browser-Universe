@@ -118,7 +118,7 @@ export function buildTieredBlackHoleNode(
     uTime: { value: 0 },
     uExposure: { value: exposure },
     uVariant: { value: variantIdx },
-    uRadius: { value: rs },
+    uShellScale: { value: LENS_SHELL_SCALE },
     uColorA: { value: new THREE.Color(bh.colorA[0], bh.colorA[1], bh.colorA[2]) },
     uColorB: { value: new THREE.Color(bh.colorB[0], bh.colorB[1], bh.colorB[2]) },
   };

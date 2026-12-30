@@ -96,6 +96,10 @@ export class SkySync {
     return this.landmarks.getActiveTypes();
   }
 
+  getLandmarkDir(type?: string): readonly [number, number, number] | null {
+    return this.landmarks.getActiveDir(type);
+  }
+
   getGalacticNormal(): THREE.Vector3 {
     return this.sky.getGalacticNormal();
   }

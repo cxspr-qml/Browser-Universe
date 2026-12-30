@@ -80,7 +80,7 @@ function poseAtWormhole(ctx: SkyPresetContext): void {
   const ax = wh.axis.x / axLen;
   const ay = wh.axis.y / axLen;
   const az = wh.axis.z / axLen;
-  const standOff = wh.b0 * 2.15;
+  const standOff = wh.b0 * 4.2;
   const px = wh.throatPos.x + ax * standOff;
   const py = wh.throatPos.y + ay * standOff;
   const pz = wh.throatPos.z + az * standOff;
@@ -126,7 +126,7 @@ export function applySkyPreset(presetId: string, ctx: SkyPresetContext): boolean
       poseAtBlackHole(ctx, BH_SEEDS.dormant, 8.5, 0.24, 'dormant');
       return true;
     case 'bh-gargantua':
-      poseAtBlackHole(ctx, BH_SEEDS.xray, 8.0, 0.14, 'gargantua');
+      poseAtBlackHole(ctx, BH_SEEDS.xray, 9.5, 0.16, 'gargantua');
       return true;
     case 'bh-agn':
       poseAtBlackHole(ctx, BH_SEEDS.xray, 11.5, 0.18, 'agn_torus');

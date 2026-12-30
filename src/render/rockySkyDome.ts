@@ -64,28 +64,29 @@ void main() {
   float twilight = exp(-pow(max(abs(sunElev + 0.02), 1e-5), 1.35) * 18.0);
   float sunAz = pow(max(mu * 0.5 + 0.5, 1e-5), 2.8);
 
-  // Zenith blends biome Rayleigh scattering down to subtle night airglow.
-  vec3 zenithCol = uAtmoCol * (0.14 + 0.52 * phaseR * 0.55) * (0.04 + 0.96 * daylight);
-  vec3 sunsetTint = mix(vec3(0.95, 0.34, 0.16), vec3(1.0, 0.68, 0.32), clamp(sunElev * 4.0 + 0.5, 0.0, 1.0));
-  vec3 termCol = mix(sunsetTint, uSunCol, 0.28);
+  // Zenith blends biome Rayleigh scattering down to deep twilight indigo and night airglow.
+  vec3 twilightZenith = vec3(0.025, 0.055, 0.22);
+  vec3 zenithCol = mix(twilightZenith, uAtmoCol * (0.14 + 0.38 * phaseR * 0.5), daylight * (1.0 - twilight * 0.82));
+  vec3 sunsetTint = mix(vec3(0.92, 0.20, 0.04), vec3(1.0, 0.48, 0.08), clamp(sunElev * 5.0 + 0.45, 0.0, 1.0));
+  vec3 termCol = mix(sunsetTint, vec3(1.0, 0.68, 0.22), 0.22);
 
-  vec3 dayHorizon = mix(uAtmoCol * 1.18, uSunCol, 0.22 + 0.24 * sunAz) * (0.48 + 0.52 * daylight);
-  vec3 twilightHorizon = mix(vec3(0.18, 0.14, 0.34), termCol * 1.55, sunAz) * twilight;
-  vec3 nightAirglow = uAtmoCol * 0.055;
+  vec3 dayHorizon = mix(uAtmoCol * 0.92, uSunCol, 0.22 + 0.24 * sunAz) * (0.45 + 0.55 * daylight) * (1.0 - twilight * 0.92);
+  vec3 twilightHorizon = mix(vec3(0.24, 0.08, 0.22), termCol * 1.32, pow(max(sunAz, 1e-5), 0.72)) * twilight;
+  vec3 nightAirglow = uAtmoCol * 0.045;
 
   // Optical depth extinction thickens the horizon band relative to zenith.
-  float horizonMix = clamp(horizonBand * 0.85 + lowBand * 0.28, 0.0, 1.0);
+  float horizonMix = clamp(horizonBand * 0.92 + lowBand * 0.34, 0.0, 1.0);
   vec3 scatter = mix(zenithCol, dayHorizon * daylight + twilightHorizon + nightAirglow, horizonMix);
-  scatter *= clamp(0.68 + 0.08 * min(optDepth, 5.5), 0.68, 1.18);
+  scatter *= clamp(0.68 + 0.08 * min(optDepth, 5.5), 0.68, 1.12);
 
-  // Subtle forward-scattered Mie solar aureole and faint high-altitude shimmer.
-  float aureole = clamp(phaseM * 0.22, 0.0, 2.2) * sunVisible * (0.35 + 0.65 * horizonBand);
-  float sunGlint = pow(max(mu, 1e-5), 64.0) * sunVisible * (0.3 + 0.7 * twilight);
+  // Subtle forward-scattered Mie solar aureole warmly tinted copper-gold at sunset.
+  float aureole = clamp(phaseM * 0.068, 0.0, 0.72) * sunVisible * (0.35 + 0.65 * horizonBand);
+  float sunGlint = pow(max(mu, 1e-5), 160.0) * sunVisible * (0.35 + 0.65 * twilight);
   float shimmer = 1.0 + 0.015 * sin(uTime * 0.4 + v.x * 12.0 + v.z * 9.0) * twilight;
-  vec3 col = (scatter + mix(uSunCol, termCol, twilight * 0.72) * (aureole + sunGlint * 0.65)) * shimmer;
+  vec3 col = (scatter + mix(uSunCol, termCol, clamp(twilight * 0.96, 0.0, 1.0)) * (aureole + sunGlint * 0.72)) * shimmer;
 
-  float baseAlpha = mix(0.14, 0.90, daylight) + twilight * (0.28 + 0.42 * horizonBand);
-  float alpha = clamp(baseAlpha * mix(0.76, 1.0, horizonMix) * groundMask * uAltFade, 0.0, 1.0);
+  float baseAlpha = mix(0.22, 0.92, daylight) + twilight * (0.40 + 0.38 * horizonBand);
+  float alpha = clamp(baseAlpha * mix(0.84, 1.0, horizonMix) * groundMask * uAltFade, 0.0, 1.0);
   vec3 toned = clamp(acesFilm(col * uExposure) + vec3(ignDither(gl_FragCoord.xy)), 0.0, 1.0);
   gl_FragColor = vec4(toned, alpha);
 }

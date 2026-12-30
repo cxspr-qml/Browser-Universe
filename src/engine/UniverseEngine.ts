@@ -116,11 +116,11 @@ export class UniverseEngine {
       const labHost: LabEngineHost = {
         getSystem: () => this.system, getState: () => this.state, getSimTime: () => this.simTime, getFreeLook: () => this.freeLook, getInput: () => this.input,
         installCoords: (gx, gy, gz) => { this.installSystem(gx, gy, gz, false); return this.system; },
-        syncAfterLabJump: () => { this.skySync.flushBake(this.renderer); this.stepPhysics(0.016, false); this.syncScene(0.016, true); this.updateDataset(); },
+        syncAfterLabJump: () => { this.skySync.flushBake(this.renderer); this.stepPhysics(0.016, false); this.syncScene(0.016, true); this.render(); this.updateDataset(); },
         triggerEscape: () => this.triggerLabEscape(), triggerWormholeTransit: () => { const wh = ensureSystemWormhole(this.system); this.jumpWormhole(wh.dstCoords, wh.b0 * 2.15); return true; },
         getTelemetry: () => ({ fps: this.lastFrameMs > 0 ? 1000 / this.lastFrameMs : 0, frameMs: this.lastFrameMs, dpr: this.dprScaler.getCurrent(), beta: this.state.beta, altU: this.state.altToSurface, starHR: this.sysRenderer.getNearestStarHR(), biome: this.state.biomeName || this.state.surfacePhase, cruisePhase: this.interstellar.getPhase(), cockpitDraws: this.cockpitDraws, spaceDraws: this.spaceDraws, region: this.system.galactic?.region, rCore: this.system.galactic?.rCore, voidFactor: this.system.galactic?.voidFactor, sStarCount: this.system.coreCluster?.sStars.length ?? 0 }),
       };
-      this.labHost = labHost; registerLabSkyHooks(labHost, { setBhVariant: (v) => this.sysRenderer.setBhVariant(v), ensureWormhole: () => ensureSystemWormhole(this.system) });
+      this.labHost = labHost; registerLabSkyHooks(labHost, { setBhVariant: (v) => this.sysRenderer.setBhVariant(v), ensureWormhole: () => ensureSystemWormhole(this.system), getLandmarkDir: (id) => this.skySync.getLandmarkDir(id) });
       void import('../lab/pass15Lab').then((m) => { if (!this.disposed) this.labHandle = m.mountPass15Lab(labHost); });
     }
     this.lastTime = performance.now(); this.tick();

@@ -144,5 +144,12 @@ export class DeepSkyLandmarks {
     for (const mat of this.materials) mat.uniforms.uVoidFade.value = this.voidFade;
   }
   getActiveTypes(): string[] { return this.activeTypes; }
+  getActiveDir(type?: string): readonly [number, number, number] | null {
+    const idx = type ? this.activeTypes.indexOf(type) : 0;
+    const m = this.meshes[idx >= 0 ? idx : 0];
+    if (!m) return null;
+    const len = Math.max(1e-6, m.position.length());
+    return [m.position.x / len, m.position.y / len, m.position.z / len];
+  }
   dispose(): void { this.clearActive(); this.sharedQuad.dispose(); }
 }

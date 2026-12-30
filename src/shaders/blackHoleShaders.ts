@@ -19,14 +19,16 @@ void main() {
   vec3 d = normalize(vDir);
   float pole = abs(d.z), rim = 1.0 - pole;
   float pulse = 0.5 + 0.5 * sin(uTime * 3.4 - pole * 9.0 - uEject * 12.0);
-  float band = smoothstep(0.25, 0.92, rim) * (0.55 + 0.45 * pulse);
+  float band = smoothstep(0.28, 0.94, rim) * (0.45 + 0.55 * pulse);
   float wd = abs(rim - (0.62 - 0.18 * uDepth)) * 8.5;
   float warpRing = exp(-(wd * wd));
-  vec3 col = mix(vec3(0.26, 0.68, 1.0), vec3(0.72, 0.46, 1.0), smoothstep(0.2, 0.95, rim + 0.15 * sin(uTime * 1.7 + d.y * 6.0)));
-  float veilWave = mix(0.22, 0.95, sin(clamp(uBlend, 0.0, 1.0) * 1.570796));
-  float ejectGlow = 1.0 + uEject * 1.35 * (0.4 + 0.6 * warpRing);
-  vec3 rgb = (col * (band * 0.42 + warpRing * 0.72) + vec3(0.82, 0.95, 1.0) * warpRing * 0.25) * uExposure * ejectGlow;
-  float alpha = clamp((band * 0.48 + warpRing * 0.52) * veilWave * smoothstep(0.0, 0.22, rim + uEject * 0.5), 0.0, 0.85);
+  vec3 tint = mix(vec3(0.14, 0.42, 0.88), vec3(0.46, 0.24, 0.82), smoothstep(0.2, 0.95, rim + 0.15 * sin(uTime * 1.7 + d.y * 6.0)));
+  float veilWave = mix(0.22, 0.92, sin(clamp(uBlend, 0.0, 1.0) * 1.570796));
+  float depthDim = mix(1.0, 0.52, smoothstep(0.25, 0.85, uDepth));
+  float ejectGlow = 1.0 + uEject * 0.95 * (0.4 + 0.6 * warpRing);
+  vec3 deepBase = vec3(0.012, 0.018, 0.052);
+  vec3 rgb = (deepBase + (tint * (band * 0.34 + warpRing * 0.48) + vec3(0.55, 0.78, 1.0) * warpRing * 0.12) * depthDim) * uExposure * ejectGlow;
+  float alpha = clamp(max(0.72 * veilWave, (band * 0.42 + warpRing * 0.45) * veilWave * smoothstep(0.0, 0.22, rim + uEject * 0.5)), 0.0, 0.92);
   gl_FragColor = vec4(rgb, alpha);
 }
 `;
@@ -64,7 +66,7 @@ vec3 project4D(vec4 p4, float aXW, float aYZ, float aZW) {
   vec4 r = vec4(p4.x * cx - p4.w * sx, p4.y, p4.z, p4.x * sx + p4.w * cx);
   r = vec4(r.x, r.y * cy - r.z * sy, r.y * sy + r.z * cy, r.w);
   r = vec4(r.x, r.y, r.z * cz - r.w * sz, r.z * sz + r.w * cz);
-  return (r.xyz / max(3.05 - r.w * 0.72, 0.75)) * (6.4 + 1.8 * uDepth);
+  return (r.xyz / max(3.05 - r.w * 0.72, 0.75)) * (3.1 + 0.8 * uDepth);
 }
 void main() {
   float t = uTime * 0.55;
@@ -73,15 +75,16 @@ void main() {
   vec4 mvA = modelViewMatrix * vec4(pA, 1.0);
   vec4 mvB = modelViewMatrix * vec4(pB, 1.0);
   vec4 mvC = modelViewMatrix * vec4(mix(pA, pB, aEdgeEnd), 1.0);
+  mvA.z -= 11.5; mvB.z -= 11.5; mvC.z -= 11.5;
   float mvLen = length(mvC.xyz);
   vec3 viewDir = mvLen > 1e-4 ? mvC.xyz / mvLen : vec3(0.0, 0.0, -1.0);
   vec3 side = cross(mvB.xyz - mvA.xyz, viewDir);
   float sLen = length(side);
   side = sLen > 1e-4 ? side / sLen : vec3(1.0, 0.0, 0.0);
-  mvC.xyz += side * aEdgeSide * mix(0.18, 0.28, aEdgeKind);
+  mvC.xyz += side * aEdgeSide * mix(0.065, 0.105, aEdgeKind);
   vUvEdge = vec2(aEdgeEnd, aEdgeSide * 0.5 + 0.5);
   vKind = aEdgeKind;
-  vWDepth = clamp((mvC.z + 18.0) / 36.0, 0.0, 1.0);
+  vWDepth = clamp((mvC.z + 18.0) / 14.0, 0.0, 1.0);
   gl_Position = projectionMatrix * mvC;
 }
 `;
@@ -92,12 +95,13 @@ uniform float uTime; uniform float uExposure; uniform float uWeight;
 varying highp vec2 vUvEdge; varying float vKind; varying float vWDepth;
 void main() {
   float across = abs(vUvEdge.y * 2.0 - 1.0);
-  float core = 1.0 - smoothstep(0.08, 0.52, across);
-  float halo = 1.0 - smoothstep(0.25, 1.0, across);
+  float core = 1.0 - smoothstep(0.05, 0.42, across);
+  float halo = 1.0 - smoothstep(0.20, 1.0, across);
   float travel = 0.5 + 0.5 * sin(vUvEdge.x * 12.56637 - uTime * 3.1 + vKind * 2.1);
-  vec3 col = mix(vec3(0.42, 0.78, 1.0), vec3(0.86, 0.44, 1.0), clamp(vKind * 0.75 + 0.25 * travel, 0.0, 1.0));
-  vec3 rgb = (col * (halo * 0.55 + core * 0.95) + vec3(0.95, 0.92, 1.0) * core * 0.4) * uExposure * (0.55 + 0.45 * vWDepth);
-  gl_FragColor = vec4(rgb * uWeight, clamp((halo * 0.55 + core * 0.45) * uWeight, 0.0, 0.95));
+  vec3 col = mix(vec3(0.20, 0.72, 1.0), vec3(0.84, 0.36, 0.96), clamp(vKind * 0.75 + 0.25 * travel, 0.0, 1.0));
+  vec3 rgb = (col * (halo * 0.22 + core * 0.48) + vec3(0.76, 0.90, 1.0) * core * 0.14) * uExposure * (0.45 + 0.55 * vWDepth);
+  rgb = rgb / (vec3(1.0) + rgb * 0.65);
+  gl_FragColor = vec4(rgb * uWeight, clamp((halo * 0.35 + core * 0.45) * uWeight, 0.0, 0.85));
 }
 `;
 
@@ -112,28 +116,30 @@ void main() {
   float logR = log(r);
   float spiralA = 0.5 + 0.5 * sin(ang * 5.0 - logR * 6.5 - uTime * 2.4);
   float spiralB = 0.5 + 0.5 * sin(ang * 3.0 + logR * 9.0 + uTime * 1.7);
-  float arms = pow(max(spiralA, 1e-5), 3.0) * 0.68 + pow(max(spiralB, 1e-5), 4.0) * 0.45;
+  float arms = pow(max(spiralA, 1e-5), 4.0) * 0.62 + pow(max(spiralB, 1e-5), 4.8) * 0.44;
   float rings = 0.5 + 0.5 * sin(logR * 18.0 + uTime * 3.6 + uEject * 10.0);
-  float pr = r * 2.6, wd = (abs(d.z) - 0.85) * 3.2;
+  float pr = r * 5.2, wd = (abs(d.z) - 0.85) * 3.6;
   float poleGlow = exp(-(pr * pr)), well = exp(-(wd * wd));
-  vec3 rgb = mix(vec3(0.66, 0.42, 1.0), vec3(0.45, 0.92, 1.0), spiralA) * arms * (0.55 + 0.45 * rings);
-  rgb += vec3(1.0, 0.84, 0.52) * (poleGlow * 0.72 + well * 0.35) + vec3(0.92, 0.96, 1.0) * (poleGlow * poleGlow) * 0.65;
-  rgb = min(rgb * uExposure * (1.0 + uEject * 0.75) * uWeight, vec3(2.2));
-  gl_FragColor = vec4(rgb, clamp((arms * 0.6 + poleGlow * 0.65 + well * 0.25) * uWeight, 0.0, 0.94));
+  vec3 armCol = mix(vec3(0.54, 0.26, 0.96), vec3(0.18, 0.82, 0.98), spiralA);
+  vec3 rgb = armCol * arms * (0.45 + 0.55 * rings) * 0.92;
+  rgb += vec3(0.98, 0.68, 0.28) * (poleGlow * 0.42 + well * 0.22) + vec3(0.95, 0.90, 0.78) * (poleGlow * poleGlow) * 0.24;
+  rgb *= uExposure * (1.0 + uEject * 0.45) * uWeight;
+  rgb = rgb / (vec3(1.0) + rgb * 0.88);
+  gl_FragColor = vec4(rgb, clamp((arms * 0.52 + poleGlow * 0.48 + well * 0.22) * uWeight, 0.0, 0.88));
 }
 `;
 
 export const BH_LENS_VERT = /* glsl */ `
 precision highp float;
-uniform float uRadius;
+uniform float uShellScale;
 varying highp vec3 vLocalPos; varying highp vec3 vCamLocal;
 void main() {
   vec3 c0 = modelMatrix[0].xyz, c1 = modelMatrix[1].xyz, c2 = modelMatrix[2].xyz;
   float invS2 = 1.0 / max(dot(c0, c0), 1e-8);
   vec3 dCam = cameraPosition - modelMatrix[3].xyz;
-  float invR = 1.0 / max(uRadius, 1e-4);
-  vCamLocal = vec3(dot(c0, dCam), dot(c1, dCam), dot(c2, dCam)) * invS2 * invR;
-  vLocalPos = position * invR;
+  // Unit sphere (r=1) is scaled by rs * uShellScale in world space; multiply back by uShellScale so coordinates are in exact r_s units.
+  vCamLocal = vec3(dot(c0, dCam), dot(c1, dCam), dot(c2, dCam)) * invS2 * uShellScale;
+  vLocalPos = position * uShellScale;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
 `;
@@ -148,30 +154,37 @@ void main() {
   vec3 dRay = vLocalPos - ro;
   float rdLen = length(dRay);
   vec3 rd = rdLen > 1e-5 ? dRay / rdLen : vec3(0.0, 0.0, -1.0);
-  vec3 bVec = ro + rd * max(dot(-ro, rd), 0.0);
+  float tClose = dot(-ro, rd);
+  float frontGate = smoothstep(-0.35, 0.25, tClose);
+  vec3 bVec = ro + rd * max(tClose, 0.0);
   float b = length(bVec);
   float isGarg = smoothstep(0.5, 1.0, uVariant), isAgn = smoothstep(1.5, 2.0, uVariant);
-  float shadowEdge = mix(1.42, 1.56, isGarg);
-  float shadowMask = 1.0 - smoothstep(shadowEdge - 0.09, shadowEdge + 0.06, b);
-  float pd = abs(b - 1.50) * 18.0, cd = abs(b - 2.598) * 6.5, od = max(b - 1.50, 0.0) * 0.72;
+  float shadowEdge = mix(1.50, 1.44, isGarg);
+  float shadowMask = 1.0 - smoothstep(shadowEdge - 0.11, shadowEdge + 0.03, b);
+  float pd = abs(b - 1.50) * 16.0, cd = abs(b - 2.598) * 5.2, od = max(b - 1.48, 0.0) * 0.78;
   float photonRing = exp(-(pd * pd)), critCaustic = exp(-(cd * cd));
-  float outerLens = exp(-(od * od)) * smoothstep(1.36, 1.56, b);
+  float outerLens = exp(-(od * od)) * smoothstep(1.38, 1.58, b);
   float tilt = 1.0 - abs(bVec.y / max(b, 1e-4));
-  float ad = abs(b - 2.15) * 2.1;
-  float archBand = exp(-(ad * ad)) * (1.0 - (tilt * tilt) * 0.45);
-  vec3 archCol = mix(uColorB, vec3(0.95, 0.97, 1.0), clamp(0.5 + 0.5 * (bVec.x / max(b, 1e-4)), 0.0, 1.0) * 0.55);
-  float ripple = 0.85 + 0.15 * sin(atan(bVec.y, bVec.x + 1e-6) * 6.0 - uTime * 0.9);
-  vec3 baseCol = mix(vec3(0.58, 0.76, 1.0), mix(uColorA, archCol, 0.55), isGarg);
-  baseCol = mix(baseCol, vec3(0.86, 0.92, 1.0), isAgn * 0.35);
-  float ringGain = mix(0.95, 1.65, isGarg) + isAgn * 0.55;
-  float archGain = isGarg * 0.72 + isAgn * 0.38;
-  float critGain = mix(0.28, 0.52, isGarg) + isAgn * 0.28;
-  vec3 glow = (baseCol * (photonRing * ringGain + critCaustic * critGain * ripple + outerLens * mix(0.18, 0.42, isGarg))
+  float ad = abs(b - 2.12) * 2.15;
+  float archBand = exp(-(ad * ad)) * (1.0 - (tilt * tilt) * 0.52);
+  float ang = atan(bVec.y, bVec.x + 1e-6);
+  float ripple = 0.86 + 0.14 * sin(ang * 6.0 - uTime * 0.9);
+  vec3 archCol = mix(uColorB, vec3(0.98, 0.95, 0.88), clamp(0.5 + 0.5 * (bVec.x / max(b, 1e-4)), 0.0, 1.0) * 0.6);
+  vec3 dormantCol = vec3(0.54, 0.78, 1.0);
+  vec3 baseCol = mix(dormantCol, mix(uColorA, vec3(1.0, 0.94, 0.82), 0.35), isGarg);
+  baseCol = mix(baseCol, vec3(0.84, 0.92, 1.0), isAgn * 0.38);
+  float ringGain = mix(1.15, 1.30, isGarg) + isAgn * 0.25;
+  float critGain = mix(0.42, 0.45, isGarg) + isAgn * 0.18;
+  float archGain = isGarg * 0.60 + isAgn * 0.32;
+  vec3 haloGlow = (baseCol * (critCaustic * critGain * ripple + outerLens * mix(0.28, 0.30, isGarg))
     + archCol * archBand * archGain * ripple) * uExposure;
-  vec3 rgb = mix(glow, vec3(0.0), shadowMask * (1.0 - photonRing * 0.35));
-  float alpha = clamp(max(shadowMask, photonRing * 0.95 + critCaustic * 0.45 + outerLens * 0.28 + archBand * archGain * 0.55), 0.0, 1.0);
-  float edgeFade = 1.0 - smoothstep(4.6, 5.5, b);
-  gl_FragColor = vec4(rgb * edgeFade, alpha * edgeFade);
+  vec3 ringGlow = mix(baseCol, vec3(1.0, 0.96, 0.86), 0.30) * photonRing * ringGain * uExposure;
+  // Keep photon ring unattenuated right at shadowEdge so it reads razor-sharp against the black event horizon.
+  vec3 rgb = mix(haloGlow, vec3(0.0), shadowMask) + ringGlow * smoothstep(1.22, 1.46, b);
+  float glowLum = clamp(max(rgb.r, max(rgb.g, rgb.b)) * 1.12, 0.0, 0.94);
+  float edgeFade = 1.0 - smoothstep(4.5, 5.45, b);
+  float alpha = clamp(max(shadowMask, glowLum), 0.0, 1.0) * edgeFade * frontGate;
+  gl_FragColor = vec4(rgb * edgeFade, alpha);
 }
 `;
 
@@ -211,16 +224,16 @@ void main() {
   float dvLen = length(dv);
   vec3 viewDir = dvLen > 1e-5 ? dv / dvLen : vec3(0.0, 0.0, 1.0);
   float doppler = clamp(dot(vTangW, viewDir), -1.0, 1.0);
-  float beam = pow(max(1.0 + 0.42 * doppler, 0.2), 2.2);
-  vec3 hot = mix(vec3(1.0, 0.94, 0.82), vec3(0.78, 0.92, 1.0), clamp(doppler * 0.65, 0.0, 1.0));
-  vec3 plasma = mix(hot, mix(uColorA, uColorB, smoothstep(0.1, 0.85, t)), smoothstep(0.04, 0.68, t)) * streaks * beam * (1.25 - 0.55 * t);
-  float pAlpha = clamp(smoothstep(0.0, 0.09, t) * (1.0 - smoothstep(0.76, 1.0, t)) * (0.42 + 0.58 * streaks), 0.0, 0.96);
+  float beam = pow(max(1.0 + 0.34 * doppler, 0.35), 1.45);
+  vec3 hot = mix(vec3(1.0, 0.90, 0.72), vec3(0.84, 0.94, 1.0), clamp(doppler * 0.5, 0.0, 1.0));
+  vec3 plasma = mix(hot, mix(uColorA, uColorB, smoothstep(0.1, 0.85, t)), smoothstep(0.04, 0.68, t)) * streaks * beam * (1.05 - 0.45 * t) * 0.64;
+  float pAlpha = clamp(smoothstep(0.0, 0.09, t) * (1.0 - smoothstep(0.76, 1.0, t)) * (0.42 + 0.58 * streaks), 0.0, 0.94);
   float dustBand = 0.5 + 0.5 * sin(yNorm * 16.0 + ang * 2.0 - uTime * 0.25);
   float dustLane = smoothstep(0.2, 0.85, 1.0 - abs(yNorm) * 2.2);
   float subEdge = 1.0 - smoothstep(0.0, 0.32, clamp((r - uInnerR * 1.85) / span, 0.0, 1.0));
   vec3 irCool = mix(vec3(0.32, 0.08, 0.05), vec3(0.74, 0.24, 0.08), dustBand * dustLane);
-  vec3 torusCol = mix(irCool, vec3(1.0, 0.62, 0.26), subEdge * 0.65) * (0.6 + 0.4 * beam);
-  float tAlpha = clamp((0.35 + 0.45 * dustLane) * (1.0 - smoothstep(0.72, 1.0, t)) * uIsAgn, 0.0, 0.92);
+  vec3 torusCol = mix(irCool, vec3(1.0, 0.62, 0.26), subEdge * 0.55) * (0.55 + 0.35 * beam) * 0.68;
+  float tAlpha = clamp((0.35 + 0.45 * dustLane) * (1.0 - smoothstep(0.72, 1.0, t)) * uIsAgn, 0.0, 0.88);
   float isTorus = smoothstep(0.4, 0.6, vPart);
   gl_FragColor = vec4(mix(plasma, torusCol, isTorus) * uExposure, mix(pAlpha, tAlpha, isTorus));
 }
@@ -253,8 +266,8 @@ void main() {
   float helixB = pow(max(0.5 + 0.5 * sin(ang * 2.0 + h * 10.0 - uTime * 2.3), 1e-5), 3.0);
   float coreFade = pow(max(abs(dot(normalize(vNormalV), normalize(vViewV))), 1e-5), 0.72);
   float lenFade = smoothstep(0.0, 0.09, h) * (1.0 - smoothstep(0.42, 1.0, h));
-  float intensity = (0.35 + 0.65 * helixA + 0.42 * helixB) * coreFade * lenFade;
-  vec3 rgb = mix(vec3(0.54, 0.36, 0.98), vec3(0.52, 0.94, 1.0), clamp(helixA * 0.65 + (1.0 - h) * 0.35, 0.0, 1.0)) * intensity * uExposure * 1.35;
-  gl_FragColor = vec4(rgb, clamp(intensity * 0.85, 0.0, 0.9));
+  float intensity = (0.30 + 0.62 * helixA + 0.38 * helixB) * coreFade * lenFade;
+  vec3 rgb = mix(vec3(0.48, 0.28, 0.96), vec3(0.42, 0.88, 1.0), clamp(helixA * 0.65 + (1.0 - h) * 0.35, 0.0, 1.0)) * intensity * uExposure * 0.78;
+  gl_FragColor = vec4(rgb, clamp(intensity * 0.80, 0.0, 0.86));
 }
 `;

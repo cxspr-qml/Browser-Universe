@@ -35,7 +35,7 @@ export function applyWarpExpand(cp: CompressedPoint, warp: RelativisticWarpState
   if (!skip && warp && warp.betaVis > 0.001) {
     const dFac = aberrateDirFwd(cp.rx, cp.ry, cp.rz, warp, abDir);
     cp.rx = abDir.x * cp.renderDist; cp.ry = abDir.y * cp.renderDist; cp.rz = abDir.z * cp.renderDist;
-    tp = Math.min(2.5, Math.max(0.25, 1 / Math.max(0.2, dFac)));
+    tp = Math.min(1.0, Math.max(0.25, 1 / Math.max(0.2, dFac)));
   }
   if (ePos < 0.999) {
     cp.rx = oX + (cp.rx - oX) * ePos; cp.ry = oY + (cp.ry - oY) * ePos; cp.rz = oZ + (cp.rz - oZ) * ePos;

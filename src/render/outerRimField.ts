@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { smoothstep } from '../sim/math';
 
 const BOX_SIZE = 3200;
 const HALF_BOX = BOX_SIZE * 0.5;
@@ -15,6 +14,7 @@ uniform vec3 uVelDir;
 uniform float uBeta;
 uniform float uElapsed;
 uniform float uBoxSize;
+uniform float uDensity;
 varying vec3 vNormal;
 varying float vFade;
 varying float vShade;
@@ -26,19 +26,21 @@ vec3 rotAxis(vec3 p, vec3 axis, float angle) {
 }
 
 void main() {
+  float instRank = clamp((aScaleRot.w - 0.55) / 0.75, 0.0, 1.0);
+  float instAlive = step(instRank, uDensity);
   float halfBox = uBoxSize * 0.5;
   vec3 wrapped = mod(aSeedPos - uShipPos + halfBox, uBoxSize) - halfBox;
   float dist = length(wrapped);
-  vFade = smoothstep(14.0, 52.0, dist) * (1.0 - smoothstep(halfBox * 0.58, halfBox * 0.96, dist));
+  vFade = smoothstep(14.0, 52.0, dist) * (1.0 - smoothstep(halfBox * 0.58, halfBox * 0.96, dist)) * instAlive;
   vShade = aScaleRot.w;
   vec3 viewDir = dist > 1e-4 ? wrapped / dist : vec3(0.0, 0.0, -1.0);
   vForward = dot(viewDir, uVelDir);
 
   vec3 axis = normalize(vec3(sin(aScaleRot.z), 0.72, cos(aScaleRot.z * 1.37)));
   float ang = aScaleRot.z + uElapsed * aScaleRot.y;
-  vec3 local = rotAxis(position, axis, ang) * aScaleRot.x;
+  vec3 local = rotAxis(position, axis, ang) * (aScaleRot.x * instAlive);
   vec3 localN = rotAxis(normal, axis, ang);
-  float stretch = 1.0 + uBeta * 2.6;
+  float stretch = 1.0 + uBeta * 3.4;
   local += uVelDir * dot(local, uVelDir) * (stretch - 1.0);
   vNormal = normalize(localN - uVelDir * dot(localN, uVelDir) * (1.0 - 1.0 / stretch));
   gl_Position = projectionMatrix * viewMatrix * vec4(wrapped + local, 1.0);
@@ -130,6 +132,7 @@ export class OuterRimField {
         uBeta: { value: 0 },
         uElapsed: { value: 0 },
         uAlpha: { value: 0 },
+        uDensity: { value: 0 },
         uBoxSize: { value: BOX_SIZE },
       },
       vertexShader: OUTER_RIM_VERT,
@@ -149,18 +152,17 @@ export class OuterRimField {
     velDirX: number, velDirY: number, velDirZ: number,
     beta: number, elapsed: number, alpha: number
   ): void {
-    if (this.disposed || beta > 0.65) {
+    if (this.disposed) {
       this.mesh.visible = false;
       return;
     }
-    const safeBeta = Math.max(0, Math.min(0.65, beta));
-    const betaFade = 1 - smoothstep(0.45, 0.65, safeBeta);
-    const effBlend = Math.max(0, Math.min(1, alpha)) * betaFade;
+    const effBlend = Math.max(0, Math.min(1, alpha));
     if (effBlend <= 0.002) {
       this.mesh.visible = false;
       return;
     }
     this.mesh.visible = true;
+    const safeBeta = Math.max(0, Math.min(0.99, beta));
     // Float64 modulo wrap before float32 uniform upload avoids jitter at 50+ AU.
     this.mat.uniforms.uShipPos.value.set(wrapMod(shipX, BOX_SIZE), wrapMod(shipY, BOX_SIZE), wrapMod(shipZ, BOX_SIZE));
     const len = Math.hypot(velDirX, velDirY, velDirZ);
@@ -169,6 +171,7 @@ export class OuterRimField {
     this.mat.uniforms.uBeta.value = safeBeta;
     this.mat.uniforms.uElapsed.value = elapsed;
     this.mat.uniforms.uAlpha.value = effBlend;
+    this.mat.uniforms.uDensity.value = Math.min(1, effBlend * 1.35);
   }
 
   dispose(): void {

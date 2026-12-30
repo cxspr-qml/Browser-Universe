@@ -66,9 +66,22 @@ vec3 finishCol(vec3 c) {
 
 const DECAL_VERT = /* glsl */ `
 precision highp float;
+uniform vec3 uVelDir;
+uniform float uBeta, uInvGamma;
 varying vec2 vUv;
 varying vec3 vWorldDir;
-void main() { vUv = uv; vWorldDir = normalize((modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+void main() {
+  vUv = uv;
+  vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
+  float rLen = max(1e-4, length(wp));
+  vec3 d = wp / rLen;
+  if (uBeta > 0.001) {
+    float cp = dot(d, uVelDir);
+    d = normalize(((d - cp * uVelDir) * uInvGamma + (cp + uBeta) * uVelDir) / max(1e-4, 1.0 + uBeta * cp));
+  }
+  vWorldDir = d;
+  gl_Position = projectionMatrix * viewMatrix * vec4(d * rLen, 1.0);
+}`;
 
 const FRAG_SHADERS: Record<LandmarkType, string> = {
   'spiral-galaxy': `${COMMON_GLSL}
@@ -185,7 +198,8 @@ export class DeepSkyLandmarks {
   private readonly helper = new THREE.Vector3();
   private readonly origin = new THREE.Vector3(0, 0, 0);
   private readonly bhDir = new THREE.Vector3(0, 0, -1);
-  private bhActive = 0; private cosSkyHalf = -1; private beta = 0; private blueShift = 0; private starWash = 0;
+  private readonly velDir = new THREE.Vector3(0, 0, -1);
+  private bhActive = 0; private cosSkyHalf = -1; private beta = 0; private invGamma = 1; private blueShift = 0; private starWash = 0;
 
   constructor(initialSeed = 140308, galNormal?: THREE.Vector3) {
     this.group.frustumCulled = false;
@@ -231,30 +245,20 @@ export class DeepSkyLandmarks {
       const halfSpan = DECAL_RADIUS * Math.tan(((spec.minDeg + rng() * (spec.maxDeg - spec.minDeg)) * Math.PI) / 360);
       const mat = new THREE.ShaderMaterial({
         uniforms: {
-          uStarDir: { value: new THREE.Vector3(0, 0, -1) },
-          uBhDir: { value: this.bhDir },
+          uStarDir: { value: new THREE.Vector3(0, 0, -1) }, uBhDir: { value: this.bhDir }, uVelDir: { value: this.velDir },
           uGlare: { value: 0 }, uStarWash: { value: this.starWash }, uExposure: { value: 1.0 },
           uSeed: { value: rng() * 41.7 }, uTilt: { value: rng() },
           uBhActive: { value: this.bhActive }, uCosSkyHalf: { value: this.cosSkyHalf },
-          uBeta: { value: this.beta }, uBlueShift: { value: this.blueShift },
+          uBeta: { value: this.beta }, uInvGamma: { value: this.invGamma }, uBlueShift: { value: this.blueShift },
         },
-        vertexShader: DECAL_VERT,
-        fragmentShader: FRAG_SHADERS[spec.type],
-        transparent: true,
-        blending: spec.silhouette ? THREE.NormalBlending : THREE.AdditiveBlending,
-        depthWrite: false,
-        depthTest: false,
+        vertexShader: DECAL_VERT, fragmentShader: FRAG_SHADERS[spec.type], transparent: true,
+        blending: spec.silhouette ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, depthTest: false,
       });
-
       const mesh = new THREE.Mesh(this.sharedQuad, mat);
-      mesh.position.copy(dir).multiplyScalar(DECAL_RADIUS);
-      mesh.lookAt(this.origin);
-      mesh.rotateZ(rng() * Math.PI * 2);
-      mesh.scale.set(halfSpan, halfSpan, 1);
-      mesh.frustumCulled = false;
-      mesh.renderOrder = -9;
-      this.group.add(mesh);
-      this.meshes.push(mesh); this.materials.push(mat); this.activeTypes.push(spec.type);
+      mesh.position.copy(dir).multiplyScalar(DECAL_RADIUS); mesh.lookAt(this.origin);
+      mesh.rotateZ(rng() * Math.PI * 2); mesh.scale.set(halfSpan, halfSpan, 1);
+      mesh.frustumCulled = false; mesh.renderOrder = -9;
+      this.group.add(mesh); this.meshes.push(mesh); this.materials.push(mat); this.activeTypes.push(spec.type);
     }
   }
 
@@ -263,21 +267,20 @@ export class DeepSkyLandmarks {
       mat.uniforms.uGlare.value = eGlare; (mat.uniforms.uStarDir.value as THREE.Vector3).copy(starDir); mat.uniforms.uExposure.value = exposure;
     }
   }
-
   setStarWash(wash: number): void {
     this.starWash = Math.max(0, Math.min(1, wash));
     for (const mat of this.materials) mat.uniforms.uStarWash.value = this.starWash;
   }
-
   setWarp(warp: RelativisticWarpState): void {
-    this.bhActive = warp.bhActive; this.cosSkyHalf = warp.cosSkyHalf; this.beta = warp.betaVis; this.blueShift = warp.blueShift;
-    this.bhDir.set(warp.bhDirX, warp.bhDirY, warp.bhDirZ);
+    this.bhActive = warp.bhActive; this.cosSkyHalf = warp.cosSkyHalf;
+    this.beta = warp.betaVis; this.invGamma = warp.invGammaVis; this.blueShift = warp.blueShift;
+    this.bhDir.set(warp.bhDirX, warp.bhDirY, warp.bhDirZ); this.velDir.set(warp.velDirX, warp.velDirY, warp.velDirZ);
     for (const mat of this.materials) {
       const u = mat.uniforms;
-      u.uBhActive.value = warp.bhActive; u.uCosSkyHalf.value = warp.cosSkyHalf; u.uBeta.value = warp.betaVis; u.uBlueShift.value = warp.blueShift;
+      u.uBhActive.value = warp.bhActive; u.uCosSkyHalf.value = warp.cosSkyHalf;
+      u.uBeta.value = warp.betaVis; u.uInvGamma.value = warp.invGammaVis; u.uBlueShift.value = warp.blueShift;
     }
   }
-
   getActiveTypes(): string[] { return this.activeTypes; }
   dispose(): void { this.clearActive(); this.sharedQuad.dispose(); }
 }

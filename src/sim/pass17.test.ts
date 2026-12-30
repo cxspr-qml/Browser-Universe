@@ -242,6 +242,5 @@ test('applySkyPreset handles all Tab 5 presets and leaves other tabs unhandled',
   assert.ok(lastPose[2] > wh.throatPos.z + wh.b0, `expected standoff outside throat, got z=${lastPose[2]}`);
   assert.ok(Math.abs(lastPose[3]) < 1e-4 && Math.abs(lastPose[4]) < 1e-4, `expected look straight down -Z, got yaw=${lastPose[3]} pitch=${lastPose[4]}`);
 
-  assert.equal(FUTURE_BADGES.length, 1);
-  assert.equal(FUTURE_BADGES[0].note, 'Scheduled: Pass 18');
+  assert.equal(FUTURE_BADGES.length, 0);
 });

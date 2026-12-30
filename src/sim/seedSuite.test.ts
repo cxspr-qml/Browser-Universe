@@ -174,10 +174,8 @@ test('Tab 5 BH/Sky presets are unlocked and only Android Pilot remains scheduled
   ];
   for (const id of required) assert.ok(skyIds.has(id as typeof LAB_PRESETS[number]['id']), `missing Tab 5 preset ${id}`);
 
-  assert.equal(FUTURE_BADGES.length, 1);
-  assert.equal(FUTURE_BADGES[0].label, 'Android Pilot');
-  assert.equal(FUTURE_BADGES[0].note, 'Scheduled: Pass 18');
-  assert.ok(!FUTURE_BADGES.some((b) => b.label === 'Wormhole Transit' || b.label === '3-Layer BH Interior'));
+  assert.equal(FUTURE_BADGES.length, 0);
+  assert.ok(!FUTURE_BADGES.some((b) => b.label === 'Wormhole Transit' || b.label === '3-Layer BH Interior' || b.label === 'Android Pilot'));
 
   const inBox = (c: readonly [number, number, number]): boolean =>
     c[0] >= 10 && c[0] <= 44 && c[1] >= -12 && c[1] <= -8 && c[2] === 4;

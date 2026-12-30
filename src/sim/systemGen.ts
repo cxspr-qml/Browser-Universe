@@ -8,6 +8,8 @@ import {
   R_STAR_DEFAULT_U, SOI_ORBIT_MULT, SOI_RADIUS_MULT, STAR_RADIUS_MAX_U, STAR_RADIUS_MIN_U,
   getBiomeCushionRatio,
 } from './constants';
+import { applyGalacticModulation } from './coreGen';
+import { sampleGalacticField } from './galacticField';
 import {
   computeOrbitalOmega, evalBinaryOrbitRadii, evalCircularOrbit,
   evalCircularVelocity, evalKeplerOrbit, evalKeplerVelocity,
@@ -29,10 +31,8 @@ function makeStar(
   orbitRadius: number, theta0: number, omega: number, spinSpeed: number, seed: number
 ): StarBody {
   return {
-    id, name, cls: spec.cls, radius, mass, soiRadius: radius * 4.5,
-    luminosity: spec.luminosity, logG: spec.logG, isGiant: Boolean(spec.isGiant),
-    coreColor: spec.coreRgb, coronaColor: spec.coronaRgb, lightColor: spec.lightRgb,
-    orbitRadius, theta0, omega, inclination: 0, spinSpeed, seed,
+    id, name, cls: spec.cls, radius, mass, soiRadius: radius * 4.5, luminosity: spec.luminosity, logG: spec.logG, isGiant: Boolean(spec.isGiant),
+    coreColor: spec.coreRgb, coronaColor: spec.coronaRgb, lightColor: spec.lightRgb, orbitRadius, theta0, omega, inclination: 0, spinSpeed, seed,
     getPosition: (t, out) => (orbitRadius > 0 ? evalCircularOrbit(orbitRadius, theta0, omega, 0, 0, t, out) : ((out.x = 0), (out.y = 0), (out.z = 0), out)),
     getVelocity: (t, out) => (orbitRadius > 0 ? evalCircularVelocity(orbitRadius, theta0, omega, 0, 0, t, out) : ((out.x = 0), (out.y = 0), (out.z = 0), out)),
   };
@@ -138,8 +138,14 @@ export function previewSystemAt(gx: number, gy: number, gz: number): SystemPrevi
 }
 
 export function generateSystemFromCoords(gx: number, gy: number, gz: number, typeOverride?: SystemArchetype): StarSystem {
-  const sys = generateSystem(hashCoords(gx, gy, gz), typeOverride);
-  sys.gx = gx; sys.gy = gy; sys.gz = gz;
+  const seed = hashCoords(gx, gy, gz);
+  const sys = generateSystem(seed, typeOverride);
+  const galactic = sampleGalacticField(gx, gy, gz);
+  sys.gx = gx; sys.gy = gy; sys.gz = gz; sys.galactic = galactic;
+  const inSeedBank = gx >= 10 && gx <= 44 && gy >= -12 && gy <= -8 && gz === 4;
+  if (!typeOverride && !inSeedBank) {
+    applyGalacticModulation(sys, galactic, createRng((seed ^ 0xa511e9b3) >>> 0), R_STAR_DEFAULT_U, STAR_RADIUS_MIN_U, STAR_RADIUS_MAX_U);
+  }
   return sys;
 }
 

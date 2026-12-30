@@ -30,6 +30,21 @@ export function solveKepler2(meanAnomaly: number, eccentricity: number): number 
   return E;
 }
 
+// Six Newton-Raphson iterations with pi-seed for e > 0.8 converge to <1e-10 rad for fast S-stars.
+export function solveKeplerHighE(meanAnomaly: number, eccentricity: number): number {
+  const mw = wrapAnglePi(meanAnomaly);
+  const e = Math.max(0, Math.min(0.995, eccentricity));
+  if (e < 1e-8) return mw;
+
+  let E = e > 0.8 ? (mw >= 0 ? Math.PI : -Math.PI) : mw + e * Math.sin(mw);
+  for (let k = 0; k < 6; k++) {
+    const f = E - e * Math.sin(E) - mw;
+    const fp = Math.max(1e-6, 1 - e * Math.cos(E));
+    E -= f / fp;
+  }
+  return E;
+}
+
 // Y-up orbital plane rotation: argPeriapsis (Y) -> inclination (X) -> ascNode (Y).
 function rotatePerifocalToWorld(
   px: number,

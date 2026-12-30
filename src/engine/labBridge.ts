@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { LabEngineHost, Pass15PresetId } from '../lab/labTypes';
 import {
-  BH_SEEDS, BINARY_SEEDS, BIOME_SEEDS, DIVE_SEEDS, LANDMARK_SEEDS, SCALE_SEEDS, STAR_SEEDS,
+  BH_SEEDS, BINARY_SEEDS, BIOME_SEEDS, DIVE_SEEDS, GALACTIC_SEEDS, LANDMARK_SEEDS, SCALE_SEEDS, STAR_SEEDS,
   type Coords3,
 } from '../lab/seedBank';
 import type { LandmarkType } from '../shaders/deepSkyLandmarks';
@@ -178,7 +178,31 @@ function placeAtLandmark(host: LabEngineHost, type: LandmarkType): string {
   return `${type} (${c[0]},${c[1]},${c[2]})`;
 }
 
+function placeAtGalactic(host: LabEngineHost, coords: Coords3, label: string, lookMode: 'core' | 'disc' | 'default'): string {
+  const sys = host.installCoords(coords[0], coords[1], coords[2]), s = host.getState();
+  stopShip(host, s);
+  const g = sys.galactic;
+  if (sys.coreCluster?.kind === 'extreme' && sys.blackHole) {
+    const d = sys.blackHole.radius * 9.5;
+    s.posX = 0; s.posY = d * 0.24; s.posZ = d;
+    orientWithUp(s, 0, -0.24, -1, 0, 1, 0);
+  } else if (lookMode === 'core' && g) {
+    orientWithUp(s, g.coreDir.x, g.coreDir.y, g.coreDir.z, 0, 1, 0);
+  } else if (lookMode === 'disc' && g) {
+    orientWithUp(s, g.coreDir.x, g.coreDir.y - 0.12, g.coreDir.z, 0, 1, 0);
+  }
+  host.syncAfterLabJump();
+  const sCount = sys.coreCluster?.sStars.length ?? 0;
+  return `${label} (${coords[0]},${coords[1]},${coords[2]})${sCount > 0 ? ` · ${sCount} S-STARS` : ''}`;
+}
+
 export function applyPass15Preset(host: LabEngineHost, id: Pass15PresetId): string {
+  if (id === 'gal-home') return placeAtGalactic(host, GALACTIC_SEEDS.home, 'HOME DISK', 'default');
+  if (id === 'gal-arm-ob') return placeAtGalactic(host, GALACTIC_SEEDS.armOB, 'ARM OB', 'default');
+  if (id === 'gal-dense-core') return placeAtGalactic(host, GALACTIC_SEEDS.denseCore, 'DENSE CORE', 'core');
+  if (id === 'gal-extreme-core') return placeAtGalactic(host, GALACTIC_SEEDS.extremeCore, 'SGR A* CORE', 'core');
+  if (id === 'gal-halo') return placeAtGalactic(host, GALACTIC_SEEDS.halo, 'GALACTIC HALO', 'disc');
+  if (id === 'gal-void') return placeAtGalactic(host, GALACTIC_SEEDS.void, 'VOID', 'core');
   if (id === 'star-skim') return placeAtStar(host, STAR_SEEDS.G, '1.001R SKIM', true);
   if (id === 'star-giant') return placeAtStar(host, STAR_SEEDS.giant, 'GIANT');
   if (id.startsWith('star-')) {

@@ -5,11 +5,28 @@ export type PlanetBiome = 'scorched' | 'barren' | 'desert' | 'earthlike' | 'ice'
 export type WarpPhase = 'idle' | 'spool' | 'tunnel' | 'arrive';
 export type SurfacePhase = 'orbit' | 'entry' | 'upperAtmo' | 'stormDeck' | 'deepCore' | 'surface';
 
-export interface Vec3d {
-  x: number;
-  y: number;
-  z: number;
-}
+import type {
+  BhInteriorState,
+  BhVariant,
+  CoreClusterSpec,
+  GalacticSample,
+  Vec3d,
+  WormholeSpec,
+} from './cosmic';
+
+export type {
+  BhInteriorLayer,
+  BhInteriorState,
+  BhVariant,
+  CoreClusterSpec,
+  CosmicRegion,
+  GalacticSample,
+  NeighborGalaxy,
+  RockySkyUniforms,
+  SStarSpec,
+  Vec3d,
+  WormholeSpec,
+} from './cosmic';
 
 export interface Quat {
   x: number;
@@ -81,6 +98,7 @@ export interface BlackHoleBody extends OrbitalBody {
   colorA: [number, number, number];
   colorB: [number, number, number];
   seed: number;
+  variant?: BhVariant;
 }
 
 export interface MoonBody extends OrbitalBody {
@@ -132,53 +150,6 @@ export interface BeltDef {
   seed: number;
 }
 
-export type CosmicRegion =
-  | 'extreme_core' | 'dense_core' | 'bulge' | 'arm' | 'interarm' | 'halo' | 'void';
-
-export interface NeighborGalaxy {
-  dirX: number;
-  dirY: number;
-  dirZ: number;
-  angRadius: number;
-  tilt: number;
-  roll: number;
-  colorR: number;
-  colorG: number;
-  colorB: number;
-  brightness: number;
-  spiral: number;
-}
-
-export interface GalacticSample {
-  region: CosmicRegion;
-  galaxyId: number;
-  localPos: Vec3d;
-  coreDir: Vec3d;
-  galacticUp: Vec3d;
-  rCore: number;
-  diskDensity: number;
-  coreDensity: number;
-  armPhase: number;
-  voidFactor: number;
-  neighbors: NeighborGalaxy[];
-}
-
-export interface SStarSpec {
-  id: string;
-  name: string;
-  cls: StarClass;
-  radius: number;
-  color: [number, number, number];
-  elements: KeplerElements;
-}
-
-export interface CoreClusterSpec {
-  kind: 'dense' | 'extreme';
-  starCount: number;
-  seed: number;
-  sStars: SStarSpec[];
-}
-
 export interface StarSystem {
   gx: number;
   gy: number;
@@ -197,6 +168,7 @@ export interface StarSystem {
   spawnPitch: number;
   coreCluster?: CoreClusterSpec;
   galactic?: GalacticSample;
+  wormhole?: WormholeSpec | null;
 }
 
 export interface ActiveFrame {
@@ -274,6 +246,7 @@ export interface ShipState {
   inAtmosphere: boolean;
   inStormDeck: boolean;
   biomeName: string;
+  bhInterior?: BhInteriorState;
 }
 
 export interface WarpSnapshot {

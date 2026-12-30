@@ -20,6 +20,7 @@ import {
   PLANET_COUNT_CDF, clamp, createRng, hashCoords, makeName, mulberry32,
   pickBiome, pickPlanetRadius, type RGB, type SystemPreview,
 } from './systemData';
+import { isFrozenSeedBankBox, rollBhVariant, rollWormholeForCoords } from './wormholeGen';
 
 export { hashCoords, mulberry32, type SystemPreview };
 
@@ -142,9 +143,13 @@ export function generateSystemFromCoords(gx: number, gy: number, gz: number, typ
   const sys = generateSystem(seed, typeOverride);
   const galactic = sampleGalacticField(gx, gy, gz);
   sys.gx = gx; sys.gy = gy; sys.gz = gz; sys.galactic = galactic;
-  const inSeedBank = gx >= 10 && gx <= 44 && gy >= -12 && gy <= -8 && gz === 4;
+  const inSeedBank = isFrozenSeedBankBox(gx, gy, gz);
   if (!typeOverride && !inSeedBank) {
     applyGalacticModulation(sys, galactic, createRng((seed ^ 0xa511e9b3) >>> 0), R_STAR_DEFAULT_U, STAR_RADIUS_MIN_U, STAR_RADIUS_MAX_U);
+  }
+  if (!inSeedBank) {
+    if (sys.blackHole && !sys.blackHole.variant) sys.blackHole.variant = rollBhVariant(gx, gy, gz, seed);
+    sys.wormhole = rollWormholeForCoords(gx, gy, gz, seed);
   }
   return sys;
 }

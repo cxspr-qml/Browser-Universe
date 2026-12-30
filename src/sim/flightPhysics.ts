@@ -1,6 +1,7 @@
 import type { ControlInput, OrbitalBody, ShipState, StarSystem, Vec3d } from '../types/space';
-import { BH_LOCK_RATIO, CRUISE_MAX, GRAV_SOI_MOON_MULT, GRAV_SOI_PLANET_MULT, GRAV_SOI_STAR_MULT, LANDING_PARK_THROTTLE, SOI_BLEND_INNER, SOI_ORBIT_MULT, SOI_RADIUS_MULT, STELLAR_SKIM_CUSHION_H, STELLAR_SKIM_RATIO, SURFACE_CLEARANCE_U, SURGE_COOLDOWN_S, SURGE_DURATION_S, SURGE_IMPULSE_U } from './constants';
-import { BH_INFALL_FLOOR_RATIO, BH_MU_SCALE, DRAG_ENGINE_OFF, MAX_BANK_RAD, MAX_GRAV_ACCEL, MAX_GRAV_G, MAX_LEAD_PITCH_RAD, MAX_LEAD_YAW_RAD, MAX_PITCH_RAD, ONE_G, PITCH_RATE, STAR_HEAT_BAND, STAR_MU_SCALE, YAW_RATE, clampFloor, computeAdaptiveCruiseSpeed, computeDragRate, computeTargetCruiseSpeed, createShipStateForSystem } from './flightMetrics';
+import { CRUISE_MAX, GRAV_SOI_MOON_MULT, GRAV_SOI_PLANET_MULT, GRAV_SOI_STAR_MULT, LANDING_PARK_THROTTLE, SOI_BLEND_INNER, SOI_ORBIT_MULT, SOI_RADIUS_MULT, STELLAR_SKIM_CUSHION_H, STELLAR_SKIM_RATIO, SURFACE_CLEARANCE_U, SURGE_COOLDOWN_S, SURGE_DURATION_S, SURGE_IMPULSE_U } from './constants';
+import { BH_INFALL_FLOOR_RATIO, BH_MU_SCALE, DRAG_ENGINE_OFF, MAX_BANK_RAD, MAX_GRAV_ACCEL, MAX_GRAV_G, MAX_LEAD_PITCH_RAD, MAX_LEAD_YAW_RAD, MAX_PITCH_RAD, ONE_G, PITCH_RATE, STAR_HEAT_BAND, STAR_MU_SCALE, YAW_RATE, computeAdaptiveCruiseSpeed, computeDragRate, computeTargetCruiseSpeed, createShipStateForSystem } from './flightMetrics';
+import { computeBhRadialThrottle, createBhFieldResult, createBhFloorResult, evalBlackHoleField, isBhInteriorBlockingFloor, resolveBlackHoleFloor, stepBhInterior } from './bhPhysics';
 import { applyRadialDragSplit, applyTerminalRetroBrake, computePlanetMu, computeStarMu, createSphereSweepHit, evalLimbDepressionRad, evalSoiGravityAccel, sweepSphereBarrier } from './gravityWell';
 import { CAPTURE_HOVER, CAPTURE_PARK, CAPTURE_VTOL, alignBellyDown, applyBellyDownIfCaptured, applyCaptureThrustModel, considerLandingCandidate, createLandingCandidate, extractForwardFromQuat, extractYawPitchFromQuat, getPlanetContactRadius, isGasPlanet, resetLandingCandidate, resolveInelasticContact, updateApproachLatch, updateSurfacePhaseState } from './landingPhysics';
 import { SKIM_AVOID_PITCH_RAD, SKIM_MAX_BANK_RAD, SKIM_PITCH_MAX_RAD, SKIM_PITCH_MIN_RAD, applyLocalTangentYawPitch, buildTangentFrame, computeSurfaceLeadGain } from './landingTangent';
@@ -14,7 +15,7 @@ const _fwd = { x: 0, y: 0, z: -1 }, _adjG = { x: 0, y: 0, z: 0 }, _velTmp = { x:
 const _prevQ = { x: 0, y: 0, z: 0, w: 1 }, _sweep = createSphereSweepHit();
 const _bp: Vec3d = { x: 0, y: 0, z: 0 }, _mp: Vec3d = { x: 0, y: 0, z: 0 }, _bv: Vec3d = { x: 0, y: 0, z: 0 };
 const _curr: Vec3d = { x: 0, y: 0, z: 0 }, _prev: Vec3d = { x: 0, y: 0, z: 0 }, _tanFwd: Vec3d = { x: 0, y: 0, z: -1 }, _tanRight: Vec3d = { x: 1, y: 0, z: 0 };
-const _cand = createLandingCandidate();
+const _cand = createLandingCandidate(), _bhField = createBhFieldResult(), _bhFloor = createBhFloorResult();
 
 export function stepFlightPhysics(
   state: ShipState, input: ControlInput, system: StarSystem, simTime: number, rawDt: number, freezeControls = false
@@ -25,13 +26,9 @@ export function stepFlightPhysics(
   if (freezeControls) { _stick.x = 0; _stick.y = 0; } else { shapeRadialStick(input.stickX, input.stickY, _stick); }
   state.engineOn = freezeControls ? false : input.engineOn;
   const rawThrottle = Number.isFinite(input.throttle) ? Math.max(0, Math.min(0.99, input.throttle)) : (state.engineOn ? 0.25 : 0);
-  state.throttle = rawThrottle;
-  state.surgeCooldown = Math.max(0, state.surgeCooldown - dt);
-  state.surgeTimer = Math.max(0, state.surgeTimer - dt);
-
+  state.throttle = rawThrottle; state.surgeCooldown = Math.max(0, state.surgeCooldown - dt); state.surgeTimer = Math.max(0, state.surgeTimer - dt);
   _prevQ.x = state.quat.x; _prevQ.y = state.quat.y; _prevQ.z = state.quat.z; _prevQ.w = state.quat.w;
-  const dYaw = -_stick.x * YAW_RATE * dt, dPitch = _stick.y * PITCH_RATE * dt;
-  const cosP = Math.cos(state.pitch);
+  const dYaw = -_stick.x * YAW_RATE * dt, dPitch = _stick.y * PITCH_RATE * dt, cosP = Math.cos(state.pitch);
   let fwdX = -Math.sin(state.yaw) * cosP, fwdY = Math.sin(state.pitch), fwdZ = -Math.cos(state.yaw) * cosP;
   let gx = 0, gy = 0, gz = 0, domAccel = 0, domOutX = fwdX, domOutY = fwdY, domOutZ = fwdZ, inGravSoi = false;
   let sGx = 0, sGy = 0, sGz = 0, sDomA = 0, sOutX = fwdX, sOutY = fwdY, sOutZ = fwdZ;
@@ -64,21 +61,13 @@ export function stepFlightPhysics(
     considerLandingCandidate(_cand, 'star', st.id, st.name, _bp.x, _bp.y, _bp.z, -nx, -ny, -nz, dist, st.radius, safeD, false, null);
   }
   if (stellarRumbleW > 0) starHeat = Math.max(starHeat, stellarRumbleW * 0.65);
-
   if (system.blackHole) {
-    const bh = system.blackHole; bh.getPosition(simTime, _bp);
-    const dx = _bp.x - state.posX, dy = _bp.y - state.posY, dz = _bp.z - state.posZ;
-    const dist = Math.hypot(dx, dy, dz), rs = bh.radius, surf = dist - rs;
-    const ok = dist > 1e-3, nx = ok ? dx / dist : 0, ny = ok ? dy / dist : 0, nz = ok ? dz / dist : 1;
-    bhOutX = -nx; bhOutY = -ny; bhOutZ = -nz;
-    if (surf < nearestSurf) { nearestSurf = surf; nearestDist = dist; nearestName = bh.name; }
-    if (system.stars.length === 0) { state.starLightDirX = ok ? nx : 0; state.starLightDirY = ok ? ny : 0; state.starLightDirZ = ok ? nz : -1; }
-    state.starClass = 'BH'; state.starLightR = 1.0; state.starLightG = 0.78; state.starLightB = 0.48;
-    bhRatio = dist / rs; horizonLocked = bhRatio <= BH_LOCK_RATIO;
-    const eff = Math.max(dist - rs, rs * 0.025), accel = Math.min(MAX_GRAV_ACCEL, (BH_MU_SCALE * bh.mass) / (eff * eff));
-    if (dist < Math.max(GRAV_SOI_STAR_MULT * rs, bh.soiRadius)) inGravSoi = true;
-    gx += nx * accel; gy += ny * accel; gz += nz * accel;
-    if (accel > domAccel) { domAccel = accel; domOutX = bhOutX; domOutY = bhOutY; domOutZ = bhOutZ; }
+    evalBlackHoleField(system.blackHole, state, simTime, system.stars.length > 0, _bhField);
+    bhOutX = _bhField.outX; bhOutY = _bhField.outY; bhOutZ = _bhField.outZ; bhRatio = _bhField.bhRatio; horizonLocked = _bhField.horizonLocked;
+    if (_bhField.nearestSurf < nearestSurf) { nearestSurf = _bhField.nearestSurf; nearestDist = _bhField.nearestDist; nearestName = _bhField.nearestName; }
+    if (_bhField.inGravSoi) inGravSoi = true;
+    gx += _bhField.gx; gy += _bhField.gy; gz += _bhField.gz;
+    if (_bhField.accel > domAccel) { domAccel = _bhField.accel; domOutX = bhOutX; domOutY = bhOutY; domOutZ = bhOutZ; }
   }
 
   for (let i = 0; i < system.planets.length; i++) {
@@ -130,15 +119,11 @@ export function stepFlightPhysics(
   }
 
   state.surgeArmed = (rawThrottle >= 0.985 || horizonLocked) && state.surgeCooldown <= 0;
-  if (!freezeControls && input.surgeTrigger && state.surgeArmed && state.surgeTimer <= 0) {
-    state.surgeTimer = SURGE_DURATION_S; state.surgeCooldown = SURGE_COOLDOWN_S; state.surgeArmed = false;
-  }
-  const surging = state.surgeTimer > 0;
-  const f = state.activeFrame; let dispX = 0, dispY = 0, dispZ = 0;
+  if (!freezeControls && input.surgeTrigger && state.surgeArmed && state.surgeTimer <= 0) { state.surgeTimer = SURGE_DURATION_S; state.surgeCooldown = SURGE_COOLDOWN_S; state.surgeArmed = false; }
+  const surging = state.surgeTimer > 0, f = state.activeFrame; let dispX = 0, dispY = 0, dispZ = 0;
   if (soiBody && soiBlend > 0) {
-    soiBody.getPosition(simTime, _curr); soiBody.getPosition(Math.max(0, simTime - dt), _prev);
+    soiBody.getPosition(simTime, _curr); soiBody.getPosition(Math.max(0, simTime - dt), _prev); soiBody.getVelocity(simTime, _bv);
     dispX = (_curr.x - _prev.x) * soiBlend; dispY = (_curr.y - _prev.y) * soiBlend; dispZ = (_curr.z - _prev.z) * soiBlend;
-    soiBody.getVelocity(simTime, _bv);
     f.bodyId = soiBodyId; f.blend = soiBlend; f.velX = _bv.x; f.velY = _bv.y; f.velZ = _bv.z;
   } else { f.bodyId = null; f.blend = 0; f.velX = 0; f.velY = 0; f.velZ = 0; }
 
@@ -202,9 +187,7 @@ export function stepFlightPhysics(
   const baseDrag = computeDragRate(state.engineOn && !parkActive, surging, targetSpd, Math.hypot(_velTmp.x, _velTmp.y, _velTmp.z));
   const damp = Math.exp(-(zeroHold ? Math.max(baseDrag, 2.8) : baseDrag) * dt), gain = (state.engineOn && !parkActive) ? 1 - damp : 0, gS = surging ? 0.15 : 1.0;
   applyRadialDragSplit(_velTmp.x, _velTmp.y, _velTmp.z, domOutX, domOutY, domOutZ, damp, inGravSoi && !surging, _velSplit);
-  state.velX = _velSplit.x + tx * gain + effGx * gS * dt;
-  state.velY = _velSplit.y + ty * gain + effGy * gS * dt;
-  state.velZ = _velSplit.z + tz * gain + effGz * gS * dt;
+  state.velX = _velSplit.x + tx * gain + effGx * gS * dt; state.velY = _velSplit.y + ty * gain + effGy * gS * dt; state.velZ = _velSplit.z + tz * gain + effGz * gS * dt;
   if (surging) {
     const dv = (SURGE_IMPULSE_U / SURGE_DURATION_S) * Math.max(0.28, Math.sin(Math.PI * (state.surgeTimer / SURGE_DURATION_S))) * dt;
     state.velX += domOutX * dv; state.velY += domOutY * dv; state.velZ += domOutZ * dv;
@@ -216,29 +199,27 @@ export function stepFlightPhysics(
       state.velX = _velTmp.x; state.velY = _velTmp.y; state.velZ = _velTmp.z;
     }
   }
-
   const prevX = state.posX, prevY = state.posY, prevZ = state.posZ;
   let nextX = prevX + state.velX * dt + dispX, nextY = prevY + state.velY * dt + dispY, nextZ = prevZ + state.velZ * dt + dispZ;
   for (let i = 0; i < system.stars.length; i++) {
-    const st = system.stars[i]; st.getPosition(simTime, _bp);
-    const barrierR = st.radius * STELLAR_SKIM_RATIO;
+    const st = system.stars[i]; st.getPosition(simTime, _bp); const barrierR = st.radius * STELLAR_SKIM_RATIO;
     if (sweepSphereBarrier(prevX, prevY, prevZ, nextX, nextY, nextZ, _bp.x, _bp.y, _bp.z, barrierR, _sweep)) {
-      nextX = _sweep.x; nextY = _sweep.y; nextZ = _sweep.z;
+      nextX = _sweep.x; nextY = _sweep.y; nextZ = _sweep.z; cushionActive = true;
       const vn = state.velX * _sweep.nx + state.velY * _sweep.ny + state.velZ * _sweep.nz;
       if (vn < 0) { state.velX -= _sweep.nx * vn; state.velY -= _sweep.ny * vn; state.velZ -= _sweep.nz * vn; }
-      cushionActive = true;
-      const skimSurf = barrierR - st.radius;
-      if (skimSurf < nearestSurf) { nearestSurf = skimSurf; nearestDist = barrierR; nearestName = st.name; }
+      const skimSurf = barrierR - st.radius; if (skimSurf < nearestSurf) { nearestSurf = skimSurf; nearestDist = barrierR; nearestName = st.name; }
     }
   }
   state.posX = nextX; state.posY = nextY; state.posZ = nextZ;
 
   let isLanded = false, landedBodyId: string | null = null, lnx = 0, lny = 1, lnz = 0;
   if (system.blackHole) {
-    const bh = system.blackHole; bh.getPosition(simTime, _bp);
-    if (clampFloor(state, _bp.x, _bp.y, _bp.z, bh.radius * BH_INFALL_FLOOR_RATIO)) { cushionActive = true; bhRatio = BH_INFALL_FLOOR_RATIO; }
-    else bhRatio = Math.hypot(_bp.x - state.posX, _bp.y - state.posY, _bp.z - state.posZ) / bh.radius;
-    horizonLocked = bhRatio <= BH_LOCK_RATIO;
+    const bh = system.blackHole;
+    const radT = computeBhRadialThrottle(state, freezeControls, fwdX, fwdY, fwdZ, bhOutX, bhOutY, bhOutZ, effThrottle);
+    stepBhInterior(state, bh, radT, !freezeControls && (input.surgeTrigger || surging), dt);
+    resolveBlackHoleFloor(bh, state, simTime, _bhFloor);
+    if (_bhFloor.clamped) cushionActive = true;
+    bhRatio = _bhFloor.bhRatio; horizonLocked = _bhFloor.horizonLocked;
   }
   for (let i = 0; i < system.planets.length; i++) {
     const pl = system.planets[i]; pl.getPosition(simTime, _bp);
@@ -264,11 +245,10 @@ export function stepFlightPhysics(
   }
   state.isLanded = isLanded; state.landedBodyId = landedBodyId; updateSurfacePhaseState(state, _cand, nearestSurf);
   state.starHeat = starHeat; state.cushionActive = cushionActive; state.horizonLocked = horizonLocked; state.bhRadiusRatio = bhRatio;
-  state.infallDarkness = system.blackHole ? 1 - smoothstep(0.92, 1.55, bhRatio) : 0;
+  state.infallDarkness = system.blackHole ? (isBhInteriorBlockingFloor(state) ? (state.bhInterior?.blend01 ?? 1) : 1 - smoothstep(0.92, 1.55, bhRatio)) : 0;
   const rawGMag = Math.hypot(gx, gy, gz);
   state.gravPullX = gx; state.gravPullY = gy; state.gravPullZ = gz;
-  state.gravMag = Number.isFinite(rawGMag) ? rawGMag : 0;
-  state.gravG = Math.min(MAX_GRAV_G, state.gravMag / ONE_G);
+  state.gravMag = Number.isFinite(rawGMag) ? rawGMag : 0; state.gravG = Math.min(MAX_GRAV_G, state.gravMag / ONE_G);
   rotateByInverseQuat(gx, gy, gz, state.quat, _local); state.gravLocalX = _local.x; state.gravLocalY = _local.y; state.gravLocalZ = _local.z;
   state.relSpeed = Math.hypot(state.velX, state.velY, state.velZ);
   state.speed = Math.hypot(state.velX + f.velX * f.blend, state.velY + f.velY * f.blend, state.velZ + f.velZ * f.blend);

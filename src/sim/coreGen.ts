@@ -2,6 +2,7 @@ import type { BlackHoleBody, CoreClusterSpec, SStarSpec, StarClass } from '../ty
 import { SOI_RADIUS_MULT } from './constants';
 import { computeOrbitalOmega } from './orbits';
 import { getStarSpec } from './starCatalog';
+import { isFrozenSeedBankBox, rollBhVariant } from './wormholeGen';
 
 export const EXTREME_CORE_RATE = 0.01;
 export const DENSE_CORE_RATE = 0.045;
@@ -91,6 +92,9 @@ export function applyGalacticModulation(
   const roll = rng();
   if (galactic.region === 'extreme_core' && roll < EXTREME_CORE_RATE) {
     const ext = buildExtremeCoreBundle(sys.seed, sys.name, rng);
+    if (!isFrozenSeedBankBox(sys.gx, sys.gy, sys.gz)) {
+      ext.blackHole.variant = rollBhVariant(sys.gx, sys.gy, sys.gz, sys.seed);
+    }
     sys.archetype = 'blackhole'; sys.badge = 'SGR A* CORE';
     sys.stars = []; sys.blackHole = ext.blackHole; sys.coreCluster = ext.coreCluster;
     const d = ext.blackHole.radius * 9.5;

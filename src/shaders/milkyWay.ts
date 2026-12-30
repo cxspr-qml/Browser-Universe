@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import type { RelativisticWarpState } from '../render/relativisticWarp';
+import type { GalacticSample } from '../types/space';
 import { BAKE_FRAG, BAKE_VERT, SKY_FRAG, SKY_VERT } from './milkyWayShader';
 
 const SKY_RADIUS = 41200;
+const DEFAULT_DISK_R = 900;
+const DEFAULT_DISK_H = 26;
 
 // Exact WebGLCoordinateSystem face orientations matching THREE.CubeCamera.
 const CUBE_FACES: readonly [readonly number[], readonly number[]][] = [
@@ -39,8 +42,10 @@ export interface BakedSky {
   cubeTarget: THREE.WebGLCubeRenderTarget;
   geometry: THREE.SphereGeometry;
   material: THREE.ShaderMaterial;
-  triggerRebake: (seed: number) => void;
+  triggerRebake: (seed: number, sample?: GalacticSample) => void;
+  setGalacticSample: (sample: GalacticSample) => void;
   updateBake: (renderer: THREE.WebGLRenderer) => void;
+  flushBake: (renderer: THREE.WebGLRenderer) => void;
   setGlare: (eGlare: number, starDir: THREE.Vector3, exposure: number) => void;
   setStarWash: (wash: number) => void;
   setWarp: (warp: RelativisticWarpState) => void;
@@ -48,9 +53,14 @@ export interface BakedSky {
   dispose: () => void;
 }
 
-export function bakeMilkyWaySky(renderer: THREE.WebGLRenderer, initialSeed = 140308): BakedSky {
-  // 1024^2 cubemap on GPUs supporting >= 4096 textures; amortized 1 face/frame during warp = 0 ms steady-state.
-  const cubeSize = renderer.capabilities.maxTextureSize >= 4096 ? 1024 : 512;
+export function bakeMilkyWaySky(
+  renderer: THREE.WebGLRenderer,
+  initialSeed = 140308,
+  isHighEnd = false,
+  isSoftwareGl = false
+): BakedSky {
+  const rawSize = isSoftwareGl ? 256 : isHighEnd ? 1024 : 512;
+  const cubeSize = renderer.capabilities.maxTextureSize >= 4096 ? rawSize : Math.min(rawSize, 512);
   const cubeTarget = new THREE.WebGLCubeRenderTarget(cubeSize, {
     generateMipmaps: false,
     minFilter: THREE.LinearFilter,
@@ -58,18 +68,30 @@ export function bakeMilkyWaySky(renderer: THREE.WebGLRenderer, initialSeed = 140
     type: THREE.UnsignedByteType,
   });
 
+  const nDirs = [new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, -1)];
+  const nInfos = [new THREE.Vector4(0.05, 0.5, 0, 1), new THREE.Vector4(0.05, 0.5, 0, 1), new THREE.Vector4(0.05, 0.5, 0, 1), new THREE.Vector4(0.05, 0.5, 0, 1)];
+  const nCols = [new THREE.Vector4(1, 1, 1, 0), new THREE.Vector4(1, 1, 1, 0), new THREE.Vector4(1, 1, 1, 0), new THREE.Vector4(1, 1, 1, 0)];
+
   const bakeScene = new THREE.Scene();
   const bakeGeo = new THREE.SphereGeometry(20, 48, 32);
   const bakeMat = new THREE.ShaderMaterial({
     uniforms: {
       uGalRot: { value: new THREE.Matrix3() },
       uBandWidth: { value: 0.18 },
-      uCoreDir: { value: new THREE.Vector3(0.35, 0, -0.93).normalize() },
+      uDiskR: { value: DEFAULT_DISK_R },
+      uDiskH: { value: DEFAULT_DISK_H },
+      uVoidFactor: { value: 0 },
+      uLocalPos: { value: new THREE.Vector3(14, -3, 408) },
+      uCoreDir: { value: new THREE.Vector3(-0.034, 0.007, -0.999).normalize() },
+      uGalUp: { value: new THREE.Vector3(0, 1, 0) },
       uSeedOffset: { value: new THREE.Vector3() },
       uNebulaA: { value: new THREE.Vector3() },
       uNebulaB: { value: new THREE.Vector3() },
       uVoidA: { value: new THREE.Vector3(0.043, 0.055, 0.141) },
       uVoidB: { value: new THREE.Vector3(0.106, 0.078, 0.200) },
+      uNeighborsDir: { value: nDirs },
+      uNeighborsInfo: { value: nInfos },
+      uNeighborsCol: { value: nCols },
     },
     vertexShader: BAKE_VERT,
     fragmentShader: BAKE_FRAG,
@@ -86,17 +108,58 @@ export function bakeMilkyWaySky(renderer: THREE.WebGLRenderer, initialSeed = 140
   const starDirUniform = new THREE.Vector3(0, 0, -1);
   const velDirUniform = new THREE.Vector3(0, 0, -1);
   const bhDirUniform = new THREE.Vector3(0, 0, -1);
+  let hasSample = false;
   let nextFace = 6;
 
-  const configureSeed = (seed: number): void => {
+  const applySampleUniforms = (sample: GalacticSample): void => {
+    hasSample = true;
+    const u = bakeMat.uniforms;
+    (u.uLocalPos.value as THREE.Vector3).set(sample.localPos.x, sample.localPos.y, sample.localPos.z);
+    const cd = u.uCoreDir.value as THREE.Vector3;
+    cd.set(sample.coreDir.x, sample.coreDir.y, sample.coreDir.z);
+    if (cd.lengthSq() < 1e-6) cd.set(0, 0, -1);
+    cd.normalize();
+    const gu = u.uGalUp.value as THREE.Vector3;
+    gu.set(sample.galacticUp.x, sample.galacticUp.y, sample.galacticUp.z);
+    if (gu.lengthSq() < 1e-6) gu.set(0, 1, 0);
+    gu.normalize();
+    u.uVoidFactor.value = Math.max(0, Math.min(1, sample.voidFactor));
+    u.uDiskR.value = DEFAULT_DISK_R;
+    u.uDiskH.value = DEFAULT_DISK_H;
+    // Keep galactic frame anchored to real sky axes so coreDir and neighbor directions stay consistent across jumps.
+    galNormal.copy(gu);
+    (u.uGalRot.value as THREE.Matrix3).identity();
+
+    const list = sample.neighbors;
+    for (let i = 0; i < 4; i++) {
+      if (i < list.length) {
+        const nb = list[i];
+        nDirs[i].set(nb.dirX, nb.dirY, nb.dirZ);
+        if (nDirs[i].lengthSq() < 1e-6) nDirs[i].set(0, 0, -1);
+        nDirs[i].normalize();
+        nInfos[i].set(nb.angRadius, nb.tilt, nb.roll, nb.spiral);
+        nCols[i].set(nb.colorR, nb.colorG, nb.colorB, nb.brightness);
+      } else {
+        nCols[i].set(0, 0, 0, 0);
+      }
+    }
+  };
+
+  const configureSeed = (seed: number, sample?: GalacticSample): void => {
+    if (sample) applySampleUniforms(sample);
     const rng = mulberry32(seed);
-    scratchEuler.set((rng() - 0.5) * Math.PI * 0.9, rng() * Math.PI * 2, (rng() - 0.5) * Math.PI, 'YXZ');
-    galNormal.set(0, 1, 0).applyEuler(scratchEuler).normalize();
-    scratchMat4.makeRotationFromEuler(scratchEuler).invert();
-    (bakeMat.uniforms.uGalRot.value as THREE.Matrix3).setFromMatrix4(scratchMat4);
-    bakeMat.uniforms.uBandWidth.value = 0.08 + rng() * 0.20;
-    const az = rng() * Math.PI * 2;
-    (bakeMat.uniforms.uCoreDir.value as THREE.Vector3).set(Math.cos(az), (rng() - 0.5) * 0.12, Math.sin(az)).normalize();
+    if (!hasSample) {
+      scratchEuler.set((rng() - 0.5) * Math.PI * 0.9, rng() * Math.PI * 2, (rng() - 0.5) * Math.PI, 'YXZ');
+      galNormal.set(0, 1, 0).applyEuler(scratchEuler).normalize();
+      scratchMat4.makeRotationFromEuler(scratchEuler).invert();
+      (bakeMat.uniforms.uGalRot.value as THREE.Matrix3).setFromMatrix4(scratchMat4);
+      const az = rng() * Math.PI * 2;
+      (bakeMat.uniforms.uCoreDir.value as THREE.Vector3).set(Math.cos(az), (rng() - 0.5) * 0.12, Math.sin(az)).normalize();
+    } else {
+      // Advance PRNG by the same slot count so palette/nebula selection stays deterministic.
+      rng(); rng(); rng(); rng(); rng();
+    }
+    bakeMat.uniforms.uBandWidth.value = 0.10 + rng() * 0.18;
     (bakeMat.uniforms.uSeedOffset.value as THREE.Vector3).set(rng() * 37.1, rng() * 29.7, rng() * 43.3);
     const [nA, nB] = NEBULA_PALETTES[Math.floor(rng() * NEBULA_PALETTES.length)];
     (bakeMat.uniforms.uNebulaA.value as THREE.Vector3).set(nA[0], nA[1], nA[2]);
@@ -162,8 +225,10 @@ export function bakeMilkyWaySky(renderer: THREE.WebGLRenderer, initialSeed = 140
     cubeTarget,
     geometry,
     material,
-    triggerRebake(seed: number): void { configureSeed(seed); nextFace = 0; },
+    triggerRebake(seed: number, sample?: GalacticSample): void { configureSeed(seed, sample); nextFace = 0; },
+    setGalacticSample(sample: GalacticSample): void { applySampleUniforms(sample); nextFace = 0; },
     updateBake(r: THREE.WebGLRenderer): void { if (nextFace < 6) renderFace(r, nextFace++); },
+    flushBake(r: THREE.WebGLRenderer): void { while (nextFace < 6) renderFace(r, nextFace++); },
     setGlare(eGlare: number, starDir: THREE.Vector3, exposure: number): void {
       material.uniforms.uGlare.value = eGlare;
       starDirUniform.copy(starDir);

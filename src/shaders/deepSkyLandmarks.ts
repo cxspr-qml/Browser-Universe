@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ACES_FILMIC_GLSL } from '../render/glareState';
 import type { RelativisticWarpState } from '../render/relativisticWarp';
+import type { GalacticSample } from '../types/space';
 
 export type LandmarkType =
   | 'spiral-galaxy' | 'globular-cluster' | 'ring-nebula'
@@ -30,7 +31,7 @@ const DECAL_RADIUS = 40200;
 const COMMON_GLSL = /* glsl */ `
 precision highp float;
 uniform vec3 uStarDir, uBhDir;
-uniform float uGlare, uStarWash, uExposure, uSeed, uTilt, uBhActive, uCosSkyHalf, uBeta, uBlueShift;
+uniform float uGlare, uStarWash, uExposure, uSeed, uTilt, uBhActive, uCosSkyHalf, uBeta, uBlueShift, uVoidFade;
 varying vec2 vUv;
 varying vec3 vWorldDir;
 ${ACES_FILMIC_GLSL}
@@ -57,7 +58,7 @@ float glareWash() {
   float w = clamp(1.0 - glareEff * (1.25 + 1.2 * cosT * cosT), 0.0, 1.0);
   float bhMask = uBhActive > 0.5 ? smoothstep(uCosSkyHalf - 0.08, uCosSkyHalf + 0.14, dot(vd, -uBhDir)) : 1.0;
   float warpFade = (1.0 - smoothstep(0.45, 0.78, uBeta) * 0.55) * (1.0 - smoothstep(-0.9, 0.65, uCosSkyHalf) * 0.85);
-  return w * w * bhMask * warpFade;
+  return w * w * bhMask * warpFade * uVoidFade;
 }
 vec3 finishCol(vec3 c) {
   vec3 toned = acesFilm(mix(c, c * vec3(0.72, 0.90, 1.38), uBlueShift * 0.72) * uExposure);
@@ -199,7 +200,7 @@ export class DeepSkyLandmarks {
   private readonly origin = new THREE.Vector3(0, 0, 0);
   private readonly bhDir = new THREE.Vector3(0, 0, -1);
   private readonly velDir = new THREE.Vector3(0, 0, -1);
-  private bhActive = 0; private cosSkyHalf = -1; private beta = 0; private invGamma = 1; private blueShift = 0; private starWash = 0;
+  private bhActive = 0; private cosSkyHalf = -1; private beta = 0; private invGamma = 1; private blueShift = 0; private starWash = 0; private voidFade = 1;
 
   constructor(initialSeed = 140308, galNormal?: THREE.Vector3) {
     this.group.frustumCulled = false;
@@ -249,7 +250,7 @@ export class DeepSkyLandmarks {
           uGlare: { value: 0 }, uStarWash: { value: this.starWash }, uExposure: { value: 1.0 },
           uSeed: { value: rng() * 41.7 }, uTilt: { value: rng() },
           uBhActive: { value: this.bhActive }, uCosSkyHalf: { value: this.cosSkyHalf },
-          uBeta: { value: this.beta }, uInvGamma: { value: this.invGamma }, uBlueShift: { value: this.blueShift },
+          uBeta: { value: this.beta }, uInvGamma: { value: this.invGamma }, uBlueShift: { value: this.blueShift }, uVoidFade: { value: this.voidFade },
         },
         vertexShader: DECAL_VERT, fragmentShader: FRAG_SHADERS[spec.type], transparent: true,
         blending: spec.silhouette ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, depthTest: false,
@@ -280,6 +281,11 @@ export class DeepSkyLandmarks {
       u.uBhActive.value = warp.bhActive; u.uCosSkyHalf.value = warp.cosSkyHalf;
       u.uBeta.value = warp.betaVis; u.uInvGamma.value = warp.invGammaVis; u.uBlueShift.value = warp.blueShift;
     }
+  }
+  setSample(sample?: GalacticSample): void {
+    const vf = sample ? Math.max(0, Math.min(1, sample.voidFactor)) : 0;
+    this.voidFade = 1 - vf * 0.88;
+    for (const mat of this.materials) mat.uniforms.uVoidFade.value = this.voidFade;
   }
   getActiveTypes(): string[] { return this.activeTypes; }
   dispose(): void { this.clearActive(); this.sharedQuad.dispose(); }

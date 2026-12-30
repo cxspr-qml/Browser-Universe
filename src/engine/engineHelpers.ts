@@ -5,6 +5,7 @@ import { aberrateDirFwd, computeRelativisticWarpState, type RelativisticWarpStat
 import type { InterstellarRenderState } from '../render/systemRenderer';
 import { AU_TO_U, CRUISE_MAX } from '../sim/constants';
 import type { InterstellarSnapshot } from '../sim/interstellarController';
+import { applyCruisePinpointsFromBearing, type InterstellarCruiseState } from '../sim/interstellarCruise';
 import type { ShipState, StarSystem, SystemArchetype, Vec3d } from '../types/space';
 
 export interface TelemetryFx { streaksVisible: boolean; rimVisible: boolean; shatterCount: number; }
@@ -119,7 +120,7 @@ export function projectPlanetPips(
   proj: PlanetPipProjector, system: StarSystem, simTime: number,
   camX: number, camY: number, camZ: number, camera: THREE.PerspectiveCamera,
   viewW: number, viewH: number, nearestName: string,
-  warp?: RelativisticWarpState, interstellar?: InterstellarSnapshot
+  warp?: RelativisticWarpState, interstellar?: InterstellarSnapshot, cruise?: InterstellarCruiseState
 ): PlanetPipItem[] {
   const halfH = Math.tan((camera.fov * Math.PI) / 360), halfW = halfH * Math.max(0.1, camera.aspect);
   const cx = viewW * 0.5, cy = viewH * 0.45, maxRx = Math.max(8, Math.min(cx - PIP_PAD_X, viewW - PIP_PAD_X - cx));
@@ -127,13 +128,18 @@ export function projectPlanetPips(
   _invCamQuat.copy(camera.quaternion).invert();
 
   if (interstellar?.phase === 'interstellar_cruise') {
-    const vx = warp ? warp.velDirX : 0, vy = warp ? warp.velDirY : 0, vz = warp ? warp.velDirZ : -1;
+    const ox = cruise?.active ? cruise.originDir.x : -(warp ? warp.velDirX : 0);
+    const oy = cruise?.active ? cruise.originDir.y : -(warp ? warp.velDirY : 0);
+    const oz = cruise?.active ? cruise.originDir.z : -(warp ? warp.velDirZ : -1);
+    const tx = cruise?.active ? cruise.targetDir.x : (warp ? warp.velDirX : 0);
+    const ty = cruise?.active ? cruise.targetDir.y : (warp ? warp.velDirY : 0);
+    const tz = cruise?.active ? cruise.targetDir.z : (warp ? warp.velDirZ : -1);
     const oItem = proj.pool[0], tItem = proj.pool[1];
-    oItem.offscreen = projectDir(-vx, -vy, -vz, halfW, halfH, viewW, viewH, cx, cy, maxRx, topR, botR);
+    oItem.offscreen = projectDir(ox, oy, oz, halfW, halfH, viewW, viewH, cx, cy, maxRx, topR, botR);
     oItem.x = _xy[0]; oItem.y = _xy[1]; oItem.color = rgbCss(interstellar.receding.coreColor);
     oItem.label = interstellar.receding.name; oItem.dist = 'RECEDING';
     oItem.active = false; oItem.hideLabel = false; oItem.clustered = false; oItem.clusterCount = 1;
-    tItem.offscreen = projectDir(vx, vy, vz, halfW, halfH, viewW, viewH, cx, cy, maxRx, topR, botR);
+    tItem.offscreen = projectDir(tx, ty, tz, halfW, halfH, viewW, viewH, cx, cy, maxRx, topR, botR);
     tItem.x = _xy[0]; tItem.y = _xy[1]; tItem.color = rgbCss(interstellar.approaching.coreColor);
     tItem.label = interstellar.approaching.name; tItem.dist = interstellar.approaching.badge || 'AHEAD';
     tItem.active = true; tItem.hideLabel = false; tItem.clustered = false; tItem.clusterCount = 1;
@@ -194,18 +200,8 @@ export function syncSurgeAttributes(state: ShipState, cache: SurgeDomCache): voi
 }
 
 export function applyCruisePinpoints(
-  ir: InterstellarRenderState, snap: InterstellarSnapshot, vx: number, vy: number, vz: number
-): boolean {
-  const isCruise = snap.phase === 'interstellar_cruise';
-  ir.hideSystem = isCruise; ir.expandPos = snap.ePos; ir.expandScale = snap.eScale;
-  if (isCruise && ir.cruiseOrigin && ir.cruiseTarget) {
-    const rc = snap.receding.coreColor, ac = snap.approaching.coreColor;
-    const o = ir.cruiseOrigin, t = ir.cruiseTarget;
-    o.rx = -vx * 24000; o.ry = -vy * 24000; o.rz = -vz * 24000; o.r = rc[0]; o.g = rc[1]; o.b = rc[2];
-    t.rx = vx * 24000; t.ry = vy * 24000; t.rz = vz * 24000; t.r = ac[0]; t.g = ac[1]; t.b = ac[2];
-  }
-  return isCruise;
-}
+  ir: InterstellarRenderState, snap: InterstellarSnapshot, vx: number, vy: number, vz: number, cruise?: InterstellarCruiseState
+): boolean { return applyCruisePinpointsFromBearing(ir, snap, cruise, vx, vy, vz); }
 
 export function writeTelemetryDataset(
   system: StarSystem, s: ShipState, warpPhase: string, glare: GlareState,

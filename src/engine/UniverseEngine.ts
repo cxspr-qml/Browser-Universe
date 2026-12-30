@@ -15,6 +15,7 @@ import { InstancedStarfield } from '../shaders/starfield';
 import { CRUISE_MAX, LANDING_PARK_THROTTLE, SPACE_FAR, SPACE_NEAR } from '../sim/constants';
 import { createShipStateForSystem, stepFlightPhysics } from '../sim/flightPhysics';
 import { InterstellarController } from '../sim/interstellarController';
+import { createInterstellarCruiseState, resetInterstellarCruise, stepInterstellarCruise } from '../sim/interstellarCruise';
 import { formatSpeedInstant } from '../sim/speedUnits';
 import { generateSystemFromCoords } from '../sim/systemGen';
 import { WarpController } from '../sim/warpController';
@@ -43,7 +44,7 @@ export class UniverseEngine {
   private readonly landmarks: DeepSkyLandmarks; private readonly streaks: StarStreakField; private readonly impactFx = new ImpactFx();
   private readonly sysRenderer: SystemRenderer; private readonly bodyEnv: BodyEnv; private readonly outerRimField: OuterRimField;
   private readonly orbitalDebris = new OrbitalDebris(); private readonly warpStreaks: WarpStreaks; private readonly warpCtrl = new WarpController();
-  private readonly interstellar = new InterstellarController();
+  private readonly interstellar = new InterstellarController(); private readonly cruiseState = createInterstellarCruiseState();
   private readonly cockpit: CockpitRig; private readonly freeLook: CockpitFreeLook; private readonly audio = new AudioEngine();
   private pipsHandle: PlanetPipsHandle | null = null; private leverHandle: ThrustLeverHandle | null = null; private labHandle: { dispose: () => void } | null = null;
   private readonly pipProjector = createPlanetPipProjector(); private readonly surgeDom: SurgeDomCache = { el: null, lastArmed: '', lastLock: '' };
@@ -65,9 +66,9 @@ export class UniverseEngine {
 
   private rafId = 0; private timeoutId = 0; private disposed = false; private contextLost = false;
   private audioReady = false; private prevSurgeArmed = false; private prevCruisePhase = 'in_system';
-  private lastTime = 0; private elapsed = 0; private simTime = 0; private datasetTimer = 0;
+  private lastTime = 0; private elapsed = 0; private simTime = 0; private datasetTimer = 0; private lastFrameMs = 16.6;
   private cruiseScreenAcc = 0; private cmdSpeedAcc = 0.09; private lastCmdSpeedText = '';
-  private baseFov = 60; private viewCssW = 1; private viewCssH = 1;
+  private baseFov = 60; private viewCssW = 1; private viewCssH = 1; private cockpitDraws = 0; private spaceDraws = 0;
 
   private readonly onContextLost = (e: Event): void => { e.preventDefault(); this.contextLost = true; };
   private readonly onContextRestored = (): void => { this.contextLost = false; this.lastTime = performance.now(); };
@@ -122,8 +123,13 @@ export class UniverseEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     if (canvas.parentElement) this.resizeObserver.observe(canvas.parentElement);
     if (new URLSearchParams(window.location.search).get('lab') === '1') {
-      void import('../lab/pass12Lab').then((m) => {
-        if (!this.disposed) this.labHandle = m.mountPass12Lab({ getSystem: () => this.system, getState: () => this.state, getSimTime: () => this.simTime, getFreeLook: () => this.freeLook, getInput: () => this.input, installCoords: (gx, gy, gz) => { this.installSystem(gx, gy, gz, false); return this.system; }, syncAfterLabJump: () => { this.stepPhysics(0.016, false); this.syncScene(0.016, true); this.updateDataset(); } });
+      void import('../lab/pass15Lab').then((m) => {
+        if (!this.disposed) this.labHandle = m.mountPass15Lab({
+          getSystem: () => this.system, getState: () => this.state, getSimTime: () => this.simTime, getFreeLook: () => this.freeLook, getInput: () => this.input,
+          installCoords: (gx, gy, gz) => { this.installSystem(gx, gy, gz, false); return this.system; },
+          syncAfterLabJump: () => { this.stepPhysics(0.016, false); this.syncScene(0.016, true); this.updateDataset(); },
+          getTelemetry: () => ({ fps: this.lastFrameMs > 0 ? 1000 / this.lastFrameMs : 0, frameMs: this.lastFrameMs, dpr: this.dprScaler.getCurrent(), beta: this.state.beta, altU: this.state.altToSurface, starHR: this.sysRenderer.getNearestStarHR(), biome: this.state.biomeName || this.state.surfacePhase, cruisePhase: this.interstellar.getPhase(), cockpitDraws: this.cockpitDraws, spaceDraws: this.spaceDraws }),
+        });
       });
     }
     this.lastTime = performance.now(); this.tick();
@@ -152,7 +158,7 @@ export class UniverseEngine {
     this.sky.triggerRebake(this.system.seed); this.sky.mesh.rotation.set(0, 0, 0);
     if (!keepVel) {
       const galNormal = this.sky.getGalacticNormal();
-      this.starfield.rebuild(this.system.seed, galNormal); this.landmarks.rebuild(this.system.seed, galNormal); this.interstellar.reset(this.system);
+      this.starfield.rebuild(this.system.seed, galNormal); this.landmarks.rebuild(this.system.seed, galNormal); this.interstellar.reset(this.system); resetInterstellarCruise(this.cruiseState);
     }
     this.freeLook.resetOrientation(); this.stepPhysics(0.016, false);
   }
@@ -203,8 +209,11 @@ export class UniverseEngine {
     this.sysRenderer.setExposure(g.exposure, g.veilStrength, g.magLimit);
 
     this.streaks.update(dt, s.velX, s.velY, s.velZ, s.relSpeed, this.warpState.beta, s.beta, this.spaceCamera.quaternion, w.streakStrength * 0.6);
-    const ws = this.warpState, ir = this.interstellarRender, isCruise = applyCruisePinpoints(ir, snap, ws.velDirX, ws.velDirY, ws.velDirZ);
-    this.outerRimField.update(s.posX, s.posY, s.posZ, ws.velDirX, ws.velDirY, ws.velDirZ, ws.beta, this.elapsed, isCruise ? 0 : snap.rimBlend);
+    const ws = this.warpState, ir = this.interstellarRender;
+    const rimAlpha = stepInterstellarCruise(this.cruiseState, snap, ws.velDirX, ws.velDirY, ws.velDirZ, s.speed, dt);
+    const isCruise = applyCruisePinpoints(ir, snap, ws.velDirX, ws.velDirY, ws.velDirZ, this.cruiseState);
+    const cp = this.cruiseState.cruisePos;
+    this.outerRimField.update(snap.phase === 'rim_exit' || isCruise ? cp.x : s.posX, snap.phase === 'rim_exit' || isCruise ? cp.y : s.posY, snap.phase === 'rim_exit' || isCruise ? cp.z : s.posZ, ws.velDirX, ws.velDirY, ws.velDirZ, ws.beta, this.elapsed, rimAlpha);
     this.sysRenderer.update(s.posX, s.posY, s.posZ, this.spaceCamera.quaternion, this.simTime, this.elapsed, dt, viewPxH, this.spaceCamera.fov, viewPxW / viewPxH, ws, ir);
     this.scratchStarCol[0] = s.starLightR; this.scratchStarCol[1] = s.starLightG; this.scratchStarCol[2] = s.starLightB;
     this.bodyEnv.update(dt, this.elapsed % 600, s.posX, s.posY, s.posZ, this.spaceCamera.quaternion, this.system, this.simTime, this.scratchStarDir, this.scratchStarCol, isCruise, w.phase === 'idle', this.onThunder);
@@ -222,15 +231,12 @@ export class UniverseEngine {
       this.cruiseScreenAcc += dt;
       if (forceScreen || phaseChanged || this.cruiseScreenAcc >= 0.045) {
         this.cruiseScreenAcc = 0; const co = this.cruiseOverlay;
-        co.phase = snap.phase; co.expandPos = snap.ePos; co.approachingName = snap.approaching.name;
-        co.approachingBadge = snap.approaching.badge; co.recedingName = snap.receding.name; co.skipCount = snap.skipCount;
+        co.phase = snap.phase; co.expandPos = snap.ePos; co.approachingName = snap.approaching.name; co.approachingBadge = snap.approaching.badge; co.recedingName = snap.receding.name; co.skipCount = snap.skipCount;
         this.cockpit.screen.update(s, this.system, w, 0, true, co);
       }
     } else if (phaseChanged) { this.cruiseScreenAcc = 0; this.cockpit.screen.update(s, this.system, w, 0, true); }
-
     if (this.audioReady && !this.prevSurgeArmed && s.surgeArmed) this.audio.playSurgeArm();
-    this.prevSurgeArmed = s.surgeArmed; this.audio.update(s.throttle, s.engineOn, s.gravG, s.surgeTimer > 0);
-    syncSurgeAttributes(s, this.surgeDom);
+    this.prevSurgeArmed = s.surgeArmed; this.audio.update(s.throttle, s.engineOn, s.gravG, s.surgeTimer > 0); syncSurgeAttributes(s, this.surgeDom);
     this.cmdSpeedAcc += dt;
     if (this.leverHandle && (forceScreen || this.cmdSpeedAcc >= 0.09)) {
       this.cmdSpeedAcc = 0; const cmd = !s.engineOn || s.throttle <= LANDING_PARK_THROTTLE ? '0 m/s' : formatSpeedInstant(s.targetSpeed);
@@ -238,29 +244,28 @@ export class UniverseEngine {
     }
     if (this.pipsHandle) {
       const showPips = this.input.isPipsEnabled() && w.phase === 'idle';
-      this.pipsHandle.update(showPips ? projectPlanetPips(this.pipProjector, this.system, this.simTime, s.posX, s.posY, s.posZ, this.spaceCamera, this.viewCssW, this.viewCssH, s.nearestName, ws, snap) : this.pipProjector.out, showPips);
+      this.pipsHandle.update(showPips ? projectPlanetPips(this.pipProjector, this.system, this.simTime, s.posX, s.posY, s.posZ, this.spaceCamera, this.viewCssW, this.viewCssH, s.nearestName, ws, snap, this.cruiseState) : this.pipProjector.out, showPips);
     }
   }
-
   private updateDataset(): void {
     const fx = this.telemetryFx, env = this.telemetryEnv;
     fx.streaksVisible = this.streaks.mesh.visible; fx.rimVisible = this.outerRimField.mesh.visible; fx.shatterCount = this.impactFx.getShatterCount();
-    env.cdlodNodes = this.bodyEnv.getActiveNodes(); env.stormActive = this.bodyEnv.isStormActive(); env.dpr = this.dprScaler.getCurrent();
-    env.debrisCount = this.orbitalDebris.getCount(); env.debrisVisible = this.orbitalDebris.isVisible();
+    env.cdlodNodes = this.bodyEnv.getActiveNodes(); env.stormActive = this.bodyEnv.isStormActive(); env.dpr = this.dprScaler.getCurrent(); env.debrisCount = this.orbitalDebris.getCount(); env.debrisVisible = this.orbitalDebris.isVisible();
     writeTelemetryDataset(this.system, this.state, this.warpCtrl.getPhase(), this.glareState, this.landmarks.getActiveTypes(), this.sysRenderer.getNearestStarHR(), this.interstellar.snapshot, fx, env);
   }
-
   private render(): void {
     this.renderer.clear(true, true, true);
     this.renderer.render(this.skyScene, this.spaceCamera); this.renderer.clearDepth();
+    if (this.labHandle) this.renderer.info.reset();
     this.renderer.render(this.spaceScene, this.spaceCamera); this.renderer.clearDepth();
+    if (this.labHandle) { this.spaceDraws = this.renderer.info.render.calls; this.renderer.info.reset(); }
     this.renderer.render(this.cockpit.scene, this.cockpit.camera);
+    if (this.labHandle) this.cockpitDraws = this.renderer.info.render.calls;
   }
-
   private readonly tick = (): void => {
     if (this.disposed) return;
     const now = performance.now(), frameMs = now - this.lastTime, rawDt = Math.min(Math.max(frameMs * 0.001, 0), 0.05);
-    this.lastTime = now; this.elapsed += rawDt;
+    this.lastTime = now; this.elapsed += rawDt; this.lastFrameMs = frameMs;
     if (!this.isSoftwareGl && !this.contextLost) {
       const nextDpr = this.dprScaler.step(frameMs);
       if (nextDpr !== null) { this.renderer.setPixelRatio(nextDpr); this.renderer.setSize(this.viewCssW, this.viewCssH, false); }
@@ -276,15 +281,12 @@ export class UniverseEngine {
     if (this.isSoftwareGl) scheduleAfterDraw(this.renderer, () => this.disposed, (id) => { this.timeoutId = id; }, this.tick);
     else this.rafId = requestAnimationFrame(this.tick);
   };
-
   dispose(): void {
     if (this.disposed) return; this.disposed = true;
     cancelAnimationFrame(this.rafId); window.clearTimeout(this.timeoutId);
     for (let i = 0; i < this.unsubs.length; i++) this.unsubs[i]();
     this.unsubs.length = 0; this.resizeObserver.disconnect();
-    this.canvas.removeEventListener('pointerdown', this.onFirstGesture);
-    this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
-    this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
+    this.canvas.removeEventListener('pointerdown', this.onFirstGesture); this.canvas.removeEventListener('webglcontextlost', this.onContextLost); this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.pipsHandle = null; this.leverHandle = null; this.labHandle?.dispose(); this.labHandle = null; this.audio.dispose(); this.freeLook.dispose(); this.input.dispose(); this.cockpit.dispose();
     this.bodyEnv.dispose(); this.sysRenderer.dispose(); this.outerRimField.dispose(); this.orbitalDebris.clear(); this.orbitalDebris.dispose(); this.warpStreaks.dispose(); this.streaks.dispose();
     this.impactFx.dispose(); this.starfield.dispose(); this.landmarks.dispose(); this.sky.dispose(); this.renderer.dispose();

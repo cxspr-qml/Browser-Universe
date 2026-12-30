@@ -235,7 +235,7 @@ void main() {
   }
   if (uBeta > 0.001) sDir = applySRaberration(sDir, uVelDir, uBeta, uInvGamma);
   highp vec3 raw = clamp(textureCube(uCube, sDir).rgb, 0.0, 0.95);
-  mediump vec3 col = raw / max(0.05, 1.0 - raw);
+  mediump vec3 col = raw / max(vec3(0.05), vec3(1.0) - raw);
   if (uBeta > 0.001) col = applyDopplerTint(col, dot(wDir, uVelDir), uBeta);
   if (uBlueShift > 0.001) {
     col = mix(col, col * vec3(0.72, 0.90, 1.38) + vec3(0.02, 0.06, 0.14) * uBlueShift, uBlueShift * 0.72);

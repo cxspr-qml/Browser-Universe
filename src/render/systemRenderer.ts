@@ -4,18 +4,21 @@ import { createGranulationTexture } from '../shaders/granulationTex';
 import { StarProminences } from '../shaders/starProminences';
 import { BELT_MAX_DESKTOP, BELT_MAX_MOBILE } from '../sim/constants';
 import { smoothstep } from '../sim/math';
-import type { StarSystem, Vec3d } from '../types/space';
+import type { BhInteriorState, BhVariant, StarSystem, Vec3d } from '../types/space';
 import { createAsteroidGeometry, createAsteroidMaterial } from './asteroidField';
+import { createBhInteriorRig } from './bhInterior';
+import type { BlackHoleNodeRig } from './blackHoleNode';
 import { CoreClusterLayer } from './coreClusterLayer';
 import { FrostBelt } from './frostBelt';
 import { compressWorldToCamera, type CompressedPoint } from './horizonCompress';
 import { PlanetGlints } from './planetGlints';
 import type { RelativisticWarpState } from './relativisticWarp';
 import {
-  applyStarLight, applyWarpExpand, buildBlackHoleNodes, buildPlanetNodes, buildStarNodes,
+  applyStarLight, applyWarpExpand, buildPlanetNodes, buildStarNodes, buildTieredBhNode,
   hideAllNodes, isBehindStarCone, setNodeExposure, writeUnitDir,
   type CruisePinpoint, type InterstellarRenderState, type PlanetNode, type StarNode,
 } from './systemNodes';
+import { createWormholePass } from './wormholePass';
 
 export type { CruisePinpoint, InterstellarRenderState };
 
@@ -28,6 +31,8 @@ export class SystemRenderer {
   readonly root = new THREE.Group();
   readonly analyticStar = new AnalyticStarQuad();
   readonly coreCluster = new CoreClusterLayer();
+  readonly bhInterior = createBhInteriorRig();
+  readonly wormhole = createWormholePass();
   private readonly sphereGeo = new THREE.SphereGeometry(1, 32, 24);
   private nearSphereGeo = new THREE.SphereGeometry(1, 64, 48);
   private readonly quadGeo = new THREE.PlaneGeometry(2, 2);
@@ -37,13 +42,13 @@ export class SystemRenderer {
   private readonly prominences = new StarProminences();
   private nearIsHighEnd = false; private granTex: THREE.DataTexture | null = null;
   private system: StarSystem | null = null; private starNodes: StarNode[] = []; private planetNodes: PlanetNode[] = [];
-  private bhGroup: THREE.Group | null = null; private bhDiscMat: THREE.ShaderMaterial | null = null; private belt: FrostBelt | null = null;
+  private bhRig: BlackHoleNodeRig | null = null; private belt: FrostBelt | null = null;
   private disposables: { dispose: () => void }[] = []; private activeNearMesh: THREE.Mesh | null = null;
   private exposure = 1.0; private veilStrength = 0.25; private magLimit = 6.5; private nearestStarHR = 999; private promStarIdx = -1;
   private readonly cp: CompressedPoint = { rx: 0, ry: 0, rz: 0, trueDist: 1, renderDist: 1, scale: 1 };
   private readonly wpA: Vec3d = { x: 0, y: 0, z: 0 }; private readonly wpB: Vec3d = { x: 0, y: 0, z: 0 };
   private readonly starAWorld: Vec3d = { x: 0, y: 0, z: 0 }; private readonly starBWorld: Vec3d = { x: 0, y: 0, z: 0 };
-  private readonly abDir: Vec3d = { x: 0, y: 0, z: -1 };
+  private readonly abDir: Vec3d = { x: 0, y: 0, z: -1 }; private readonly whCamLocal = new THREE.Vector3();
   private readonly starADir = new THREE.Vector3(0, 1, 0); private readonly starBDir = new THREE.Vector3(0, 1, 0); private readonly domStarDir = new THREE.Vector3(0, 0, -1);
 
   getNearestStarHR(): number { return this.nearestStarHR; }
@@ -65,10 +70,7 @@ export class SystemRenderer {
       this.nearSphereGeo = isHighEnd ? new THREE.SphereGeometry(1, 96, 64) : new THREE.SphereGeometry(1, 64, 48);
     }
     this.starNodes = buildStarNodes(sys.stars, this.sphereGeo, this.quadGeo, granTex, this.veilStrength, this.exposure, this.root, this.disposables);
-    if (sys.blackHole) {
-      const bh = buildBlackHoleNodes(sys.blackHole, this.sphereGeo, this.exposure, this.root, this.disposables);
-      this.bhGroup = bh.group; this.bhDiscMat = bh.discMat;
-    }
+    if (sys.blackHole) this.bhRig = buildTieredBhNode(sys.blackHole, sys.badge, this.sphereGeo, this.exposure, this.root);
     this.planetNodes = buildPlanetNodes(sys.planets, this.sphereGeo, this.starADir, this.exposure, this.root, this.disposables);
     this.glints.init(Math.max(2, sys.planets.length)); this.root.add(this.glints.points);
     this.analyticStar.setVisible(sys.stars.length > 0);
@@ -88,16 +90,27 @@ export class SystemRenderer {
     this.coreCluster.loadSystem(sys); this.root.add(this.coreCluster.group);
   }
 
-  setExposure(exposure: number, veilStrength: number, magLimit: number): void {
-    this.exposure = exposure; this.veilStrength = veilStrength; this.magLimit = magLimit;
-    setNodeExposure(this.starNodes, this.bhDiscMat, this.planetNodes, exposure, veilStrength);
+  setBhVariant(variant: BhVariant): void {
+    const sys = this.system; if (!sys?.blackHole) return;
+    if (this.bhRig) { this.root.remove(this.bhRig.group); this.bhRig.dispose(); this.bhRig = null; }
+    this.bhRig = buildTieredBhNode(sys.blackHole, sys.badge, this.sphereGeo, this.exposure, this.root, variant);
   }
 
-  private renderCruise(interstellar: InterstellarRenderState): void {
-    hideAllNodes(this.starNodes, this.planetNodes, this.bhGroup);
+  setExposure(exposure: number, veilStrength: number, magLimit: number): void {
+    this.exposure = exposure; this.veilStrength = veilStrength; this.magLimit = magLimit;
+    setNodeExposure(this.starNodes, null, this.planetNodes, exposure, veilStrength);
+  }
+
+  private hideExterior(): void {
+    hideAllNodes(this.starNodes, this.planetNodes, this.bhRig?.group ?? null);
     if (this.belt) this.belt.mesh.visible = false;
     this.coreCluster.group.visible = false;
     this.analyticStar.setVisible(false); this.prominences.setVisible(false); this.nearestStarHR = 999;
+    this.wormhole.update(0, this.exposure, null);
+  }
+
+  private renderCruise(interstellar: InterstellarRenderState): void {
+    this.hideExterior();
     let gc = 0; const o = interstellar.cruiseOrigin, t = interstellar.cruiseTarget;
     if (o) this.glints.setGlint(gc++, o.rx, o.ry, o.rz, o.r, o.g, o.b, 4.0, 0.72);
     if (t) this.glints.setGlint(gc++, t.rx, t.ry, t.rz, t.r, t.g, t.b, 6.2, 0.98);
@@ -107,9 +120,12 @@ export class SystemRenderer {
   update(
     camX: number, camY: number, camZ: number, camQuat: THREE.Quaternion,
     simTime: number, elapsed: number, dt: number, viewportHeight = 844, fovDeg = 60, aspect = 1,
-    warp?: RelativisticWarpState, interstellar?: InterstellarRenderState
+    warp?: RelativisticWarpState, interstellar?: InterstellarRenderState, bhInteriorState?: BhInteriorState
   ): void {
     const sys = this.system; if (!sys) return;
+    const tWrap = elapsed % 1000, intBlend = bhInteriorState?.blend01 ?? 0;
+    this.bhInterior.update(tWrap, this.exposure, bhInteriorState, intBlend);
+    if (intBlend >= 0.99) { this.hideExterior(); this.glints.finalize(0, 1); return; }
     if (interstellar?.hideSystem) { this.renderCruise(interstellar); return; }
     const ePos = interstellar ? interstellar.expandPos : 1, eScale = interstellar ? interstellar.expandScale : 1;
     const expanding = ePos < 0.999 || eScale < 0.999;
@@ -119,7 +135,7 @@ export class SystemRenderer {
       applyWarpExpand(this.cp, warp, false, this.abDir, 1, 0, 0, 0);
       origRx = this.cp.rx; origRy = this.cp.ry; origRz = this.cp.rz;
     }
-    const tWrap = elapsed % 1000, starExp = 1.0 + (1.0 - Math.min(1, this.exposure)) * 0.55;
+    const starExp = 1.0 + (1.0 - Math.min(1, this.exposure)) * 0.55;
     this.starAWorld.x = this.starAWorld.y = this.starAWorld.z = this.starBWorld.x = this.starBWorld.y = this.starBWorld.z = 0;
     let bestNearMesh: THREE.Mesh | null = null, bestAng = NEAR_ANG_SIN;
     let domIdx = -1, domHR = 999, domDist = 1, domR = 0, domX = 0, domY = 0, domZ = 0, domEffScale = 0, domRx = 0, domRy = 0, domRz = 0;
@@ -171,13 +187,26 @@ export class SystemRenderer {
       this.prominences.setVisible(false);
     }
 
-    if (sys.blackHole && this.bhGroup && this.bhDiscMat) {
+    if (sys.blackHole && this.bhRig) {
       sys.blackHole.getPosition(simTime, this.wpA);
       this.starAWorld.x = this.wpA.x; this.starAWorld.y = this.wpA.y; this.starAWorld.z = this.wpA.z;
       compressWorldToCamera(this.wpA.x, this.wpA.y, this.wpA.z, camX, camY, camZ, this.cp);
       const bhTp = applyWarpExpand(this.cp, warp, this.cp.trueDist < sys.blackHole.radius * 3.5, this.abDir, ePos, origRx, origRy, origRz);
-      this.bhGroup.visible = eScale > 0.001; this.bhGroup.position.set(this.cp.rx, this.cp.ry, this.cp.rz);
-      this.bhGroup.scale.setScalar(sys.blackHole.radius * this.cp.scale * bhTp * eScale); this.bhDiscMat.uniforms.uTime.value = tWrap;
+      this.bhRig.group.position.set(this.cp.rx, this.cp.ry, this.cp.rz);
+      this.bhRig.group.scale.setScalar(this.cp.scale * bhTp * eScale);
+      const distRatio = eScale > 0.001 ? this.cp.trueDist / Math.max(1, sys.blackHole.radius) : 0;
+      this.bhRig.update(tWrap, this.exposure, distRatio);
+    }
+    if (sys.wormhole && eScale > 0.001) {
+      const wh = sys.wormhole;
+      compressWorldToCamera(wh.throatPos.x, wh.throatPos.y, wh.throatPos.z, camX, camY, camZ, this.cp);
+      const whTp = applyWarpExpand(this.cp, warp, this.cp.trueDist < wh.b0 * 4, this.abDir, ePos, origRx, origRy, origRz);
+      this.wormhole.group.position.set(this.cp.rx, this.cp.ry, this.cp.rz);
+      this.wormhole.group.scale.setScalar(this.cp.scale * whTp * eScale);
+      this.whCamLocal.set(camX - wh.throatPos.x, camY - wh.throatPos.y, camZ - wh.throatPos.z);
+      this.wormhole.update(tWrap, this.exposure, wh, this.whCamLocal);
+    } else {
+      this.wormhole.update(tWrap, this.exposure, null);
     }
 
     const starACol: [number, number, number] = sys.stars[0]?.lightColor ?? BH_LIGHT_FALLBACK;
@@ -248,13 +277,15 @@ export class SystemRenderer {
     if (this.activeNearMesh) { this.activeNearMesh.geometry = this.sphereGeo; this.activeNearMesh = null; }
     while (this.root.children.length > 0) this.root.remove(this.root.children[0]);
     for (let i = 0; i < this.disposables.length; i++) this.disposables[i].dispose();
+    if (this.bhRig) { this.bhRig.dispose(); this.bhRig = null; }
+    this.wormhole.update(0, this.exposure, null);
     this.coreCluster.loadSystem(null);
     this.analyticStar.setVisible(false); this.prominences.setVisible(false); this.promStarIdx = -1; this.nearestStarHR = 999; this.glints.finalize(0, 1);
-    this.disposables = []; this.starNodes = []; this.planetNodes = []; this.bhGroup = null; this.bhDiscMat = null; this.belt = null; this.system = null;
+    this.disposables = []; this.starNodes = []; this.planetNodes = []; this.belt = null; this.system = null;
   }
 
   dispose(): void {
-    this.clearSystem(); this.coreCluster.dispose(); this.analyticStar.dispose(); this.prominences.dispose(); this.granTex?.dispose(); this.granTex = null;
+    this.clearSystem(); this.bhInterior.dispose(); this.wormhole.dispose(); this.coreCluster.dispose(); this.analyticStar.dispose(); this.prominences.dispose(); this.granTex?.dispose(); this.granTex = null;
     this.glints.dispose(); this.sphereGeo.dispose(); this.nearSphereGeo.dispose();
     this.quadGeo.dispose(); this.asteroidGeo.dispose(); this.asteroidMat.dispose();
   }

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { createCoronalVeilMaterial, createProminenceMaterial, createStarSurfaceMaterial } from '../shaders/starShaders';
 import { createAccretionDiscMaterial, createAntiAliasedRingMaterial, createBlackHoleCoreMaterial, createDualPlanetMaterial } from '../shaders/systemShaders';
-import type { BlackHoleBody, MoonBody, PlanetBody, StarBody, Vec3d } from '../types/space';
+import type { BhVariant, BlackHoleBody, MoonBody, PlanetBody, StarBody, Vec3d } from '../types/space';
 import { createAtmosphereMaterial } from './atmosphereShader';
+import { buildTieredBlackHoleNode, type BlackHoleNodeRig } from './blackHoleNode';
 import type { CompressedPoint } from './horizonCompress';
 import { aberrateDirFwd, type RelativisticWarpState } from './relativisticWarp';
 
@@ -92,6 +93,16 @@ export function buildBlackHoleNodes(
   group.add(core, disc); root.add(group);
   disposables.push(coreMat, discGeo, discMat);
   return { group, discMat };
+}
+
+export function buildTieredBhNode(
+  bh: BlackHoleBody, sysBadge: string | undefined, sphereGeo: THREE.BufferGeometry,
+  exposure: number, root: THREE.Group, variantOverride?: BhVariant,
+): BlackHoleNodeRig {
+  const variant: BhVariant = variantOverride ?? bh.variant ?? (sysBadge === 'DORMANT BH' ? 'dormant' : 'gargantua');
+  const rig = buildTieredBlackHoleNode(bh.variant === variant ? bh : { ...bh, variant }, sphereGeo, exposure);
+  root.add(rig.group);
+  return rig;
 }
 
 export function buildPlanetNodes(

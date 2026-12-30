@@ -5,11 +5,24 @@ import {
   type Coords3,
 } from '../lab/seedBank';
 import type { LandmarkType } from '../shaders/deepSkyLandmarks';
+import { forceEnterBhInterior } from '../sim/bhPhysics';
 import { AU_TO_U, CRUISE_MAX, STELLAR_SKIM_RATIO } from '../sim/constants';
 import { getPlanetContactRadius, isGasPlanet } from '../sim/landingPhysics';
-import type { PlanetBiome, PlanetBody, ShipState, StarSystem, Vec3d } from '../types/space';
+import type { BhVariant, PlanetBiome, PlanetBody, ShipState, StarSystem, Vec3d, WormholeSpec } from '../types/space';
+import { applySkyPreset } from './labBridgeSky';
 
 export type { LabEngineHost, Pass15PresetId };
+
+export interface LabSkyHooks {
+  setBhVariant: (variant: BhVariant) => void;
+  ensureWormhole: () => WormholeSpec | null;
+}
+
+const skyHooksMap = new WeakMap<LabEngineHost, LabSkyHooks>();
+export function registerLabSkyHooks(host: LabEngineHost, hooks: LabSkyHooks | null): void {
+  if (hooks) skyHooksMap.set(host, hooks);
+  else skyHooksMap.delete(host);
+}
 
 const _wp: Vec3d = { x: 0, y: 0, z: 0 }, _sp: Vec3d = { x: 0, y: 0, z: 0 };
 const _eye = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _origin = new THREE.Vector3(0, 0, 0);
@@ -158,18 +171,6 @@ function placeAtOptics(host: LabEngineHost, beta: number): string {
   return `SR ${beta.toFixed(2)}c`;
 }
 
-function placeAtBh(host: LabEngineHost, coords: Coords3, label: string): string {
-  const sys = host.installCoords(coords[0], coords[1], coords[2]), s = host.getState();
-  stopShip(host, s);
-  if (sys.blackHole) {
-    const d = sys.blackHole.radius * 8.5;
-    s.posX = 0; s.posY = d * 0.24; s.posZ = d;
-    orientWithUp(s, 0, -0.24, -1, 0, 1, 0);
-  }
-  host.syncAfterLabJump();
-  return `${label} (${coords[0]},${coords[1]},${coords[2]})`;
-}
-
 function placeAtLandmark(host: LabEngineHost, type: LandmarkType): string {
   const c = LANDMARK_SEEDS[type];
   host.installCoords(c[0], c[1], c[2]);
@@ -196,7 +197,64 @@ function placeAtGalactic(host: LabEngineHost, coords: Coords3, label: string, lo
   return `${label} (${coords[0]},${coords[1]},${coords[2]})${sCount > 0 ? ` · ${sCount} S-STARS` : ''}`;
 }
 
+function placeAtRockySunset(host: LabEngineHost): string {
+  const seed = BIOME_SEEDS.earthlike;
+  const sys = host.installCoords(seed.coords[0], seed.coords[1], seed.coords[2]);
+  const p = sys.planets.find((pl) => pl.id === seed.planetId) ?? sys.planets.find((pl) => !isGasPlanet(pl)) ?? sys.planets[0];
+  const s = host.getState(); stopShip(host, s);
+  const [sx, sy, sz] = unitStarDir(sys, host.getSimTime(), p);
+  const ax = Math.abs(sy) < 0.85 ? 0 : 1, ay = Math.abs(sy) < 0.85 ? 1 : 0, dot = ax * sx + ay * sy;
+  const px = ax - sx * dot, py = ay - sy * dot, pz = -sz * dot, pl = Math.max(1e-4, Math.hypot(px, py, pz));
+  // Place ship just past the terminator (sun ~1.5 deg above horizon) to showcase Rayleigh/Mie sunset glow.
+  const wS = 0.026, wP = Math.sqrt(1 - wS * wS);
+  const nx = sx * wS + (px / pl) * wP, ny = sy * wS + (py / pl) * wP, nz = sz * wS + (pz / pl) * wP;
+  const r = Math.max(getPlanetContactRadius(p, nx, ny, nz) + 40, p.radius * 1.04);
+  s.posX = _wp.x + nx * r; s.posY = _wp.y + ny * r; s.posZ = _wp.z + nz * r;
+  orientTangent(s, nx, ny, nz, sx, sy, sz);
+  s.inAtmosphere = p.atmoIntensity > 0.05; s.surfacePhase = 'upperAtmo';
+  host.syncAfterLabJump(); return `ROCKY SUNSET @ ${p.name}`;
+}
+function exitBhInteriorState(s: ShipState): void {
+  const bi = s.bhInterior; if (!bi) return;
+  bi.active = false; bi.ejecting = false; bi.layer = 'none'; bi.blend01 = 0; bi.depth01 = 0; bi.holdSec = 0; bi.ejectProg = 0; s.infallDarkness = 0;
+}
+
+const SKY_LABELS: Partial<Record<Pass15PresetId, string>> = {
+  'bh-dormant': `DORMANT BH (${BH_SEEDS.dormant.join(',')})`,
+  'bh-gargantua': `GARGANTUA BH (${BH_SEEDS.xray.join(',')})`,
+  'bh-agn': `AGN TORUS (${BH_SEEDS.xray.join(',')})`,
+  'bh-xray': `X-RAY BH (${BH_SEEDS.xray.join(',')})`,
+};
+
+function tryApplySkyTab(host: LabEngineHost, id: Pass15PresetId): string | null {
+  const hooks = skyHooksMap.get(host); let label = '';
+  const handled = applySkyPreset(id, {
+    getSystem: () => host.getSystem(),
+    jumpToCoords: (gx, gy, gz) => { host.installCoords(gx, gy, gz); },
+    setShipPose: (x, y, z, yaw, pitch) => {
+      const s = host.getState(); stopShip(host, s); s.posX = x; s.posY = y; s.posZ = z;
+      const cp = Math.cos(pitch); orientWithUp(s, -Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp, 0, 1, 0);
+    },
+    setBhVariant: (v) => hooks?.setBhVariant(v),
+    enterBhInterior: (layer) => { forceEnterBhInterior(host.getState(), layer, host.getSystem().blackHole ?? undefined); label = `BH INTERIOR: ${layer.toUpperCase()}`; },
+    exitBhInterior: () => exitBhInteriorState(host.getState()),
+    ensureWormhole: () => hooks?.ensureWormhole() ?? host.getSystem().wormhole ?? null,
+    placeAtRockySunset: () => { label = placeAtRockySunset(host); },
+    placeAtLandmark: (lmId) => { label = placeAtLandmark(host, (lmId ?? 'spiral-galaxy') as LandmarkType); },
+  });
+  if (!handled) return null;
+  if (label) return label;
+  host.syncAfterLabJump();
+  const wh = id === 'ellis-wormhole' ? host.getSystem().wormhole : null;
+  return id === 'ellis-wormhole'
+    ? (wh ? `ELLIS WORMHOLE → (${wh.dstCoords[0]},${wh.dstCoords[1]},${wh.dstCoords[2]})` : 'ELLIS WORMHOLE')
+    : (SKY_LABELS[id] ?? id.toUpperCase());
+}
+
 export function applyPass15Preset(host: LabEngineHost, id: Pass15PresetId): string {
+  const skyLabel = tryApplySkyTab(host, id);
+  if (skyLabel !== null) return skyLabel;
+  exitBhInteriorState(host.getState());
   if (id === 'gal-home') return placeAtGalactic(host, GALACTIC_SEEDS.home, 'HOME DISK', 'default');
   if (id === 'gal-arm-ob') return placeAtGalactic(host, GALACTIC_SEEDS.armOB, 'ARM OB', 'default');
   if (id === 'gal-dense-core') return placeAtGalactic(host, GALACTIC_SEEDS.denseCore, 'DENSE CORE', 'core');
@@ -228,9 +286,6 @@ export function applyPass15Preset(host: LabEngineHost, id: Pass15PresetId): stri
   if (id === 'opt-009c') return placeAtOptics(host, 0.09);
   if (id === 'opt-020c') return placeAtOptics(host, 0.20);
   if (id === 'opt-095c') return placeAtOptics(host, 0.95);
-  if (id === 'bh-dormant') return placeAtBh(host, BH_SEEDS.dormant, 'DORMANT BH');
-  if (id === 'bh-xray') return placeAtBh(host, BH_SEEDS.xray, 'X-RAY BH');
-  if (id.startsWith('lm-')) return placeAtLandmark(host, id.slice(3) as LandmarkType);
   stopShip(host, host.getState());
   const fl = host.getFreeLook(); fl.setLookAngles(Math.PI, 0); fl.quat.setFromEuler(_rearEuler);
   host.syncAfterLabJump();

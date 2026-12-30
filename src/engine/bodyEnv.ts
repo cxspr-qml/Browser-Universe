@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CdlodTerrain } from '../render/cdlodTerrain';
 import { compressWorldToCamera, type CompressedPoint } from '../render/horizonCompress';
+import { createRockySkyDome, type RockySkyDomeRig } from '../render/rockySkyDome';
 import { StormDiveRenderer } from '../render/stormDive';
 import { computeEclipseDimming } from '../sim/eclipseMath';
 import { createPhaseResult, evalSurfacePhase, type PhaseResult } from '../sim/surfacePhase';
@@ -12,6 +13,7 @@ const SOLID_TERRAIN_ALT_RATIO = 0.85;
 export class BodyEnv {
   readonly stormDive: StormDiveRenderer;
   readonly terrain: CdlodTerrain;
+  readonly rockySkyDome: RockySkyDomeRig;
 
   private readonly phase: PhaseResult = createPhaseResult();
   private readonly wpBody: Vec3d = { x: 0, y: 0, z: 0 };
@@ -20,12 +22,16 @@ export class BodyEnv {
   private readonly upDir = new THREE.Vector3(0, 1, 0);
   private readonly sunDir = new THREE.Vector3(0, 0, -1);
   private readonly effStarCol: [number, number, number] = [1, 1, 1];
+  private readonly skySunDir: [number, number, number] = [0, 0, -1];
+  private readonly skyUpDir: [number, number, number] = [0, 1, 0];
+  private readonly skyAtmoCol: [number, number, number] = [0.32, 0.56, 0.96];
   private nearestBody: PlanetBody | null = null;
   private disposed = false;
 
   constructor(isMobile: boolean) {
     this.stormDive = new StormDiveRenderer(isMobile);
     this.terrain = new CdlodTerrain(isMobile);
+    this.rockySkyDome = createRockySkyDome();
   }
 
   private hide(dt: number, elapsed: number, camQuat: THREE.Quaternion, starDir: THREE.Vector3, starCol: [number, number, number]): void {
@@ -37,6 +43,7 @@ export class BodyEnv {
     this.phase.core01 = 0;
     this.phase.isGasDive = false;
     this.stormDive.update(dt, elapsed, this.phase, null, camQuat, starDir, this.upDir);
+    this.rockySkyDome.update(elapsed, 1, 99, this.skySunDir, this.skyUpDir, this.skyAtmoCol, starCol);
     this.terrain.update(null, 0, 0, 0, 0, 0, 0, 1, starDir, starCol, elapsed, undefined, false);
   }
 
@@ -53,10 +60,12 @@ export class BodyEnv {
     starCol: [number, number, number],
     isCruise: boolean,
     warpIdle: boolean,
-    onThunder?: (delayS: number, intensity: number) => void
+    onThunder?: (delayS: number, intensity: number) => void,
+    exposure = 1.0,
+    hideAll = false
   ): void {
     if (this.disposed) return;
-    if (isCruise || !warpIdle || sys.planets.length === 0) {
+    if (hideAll || isCruise || !warpIdle || sys.planets.length === 0) {
       this.hide(dt, elapsed, camQuat, starDir, starCol);
       return;
     }
@@ -144,6 +153,12 @@ export class BodyEnv {
     compressWorldToCamera(bestBx, bestBy, bestBz, camX, camY, camZ, this.cp);
     const starLum = sys.stars[0]?.luminosity ?? 0.01;
     this.stormDive.update(dt, elapsed, this.phase, nearest, camQuat, this.sunDir, this.upDir, onThunder, starLum, camX, camY, camZ);
+    // Rocky sky dome expects altitude above surface in R units (0 at surface, hidden at >= 2.2R).
+    const rockyAltRatio = terrainEnabled && nearest.atmoIntensity > 0.05 ? altClamped / Math.max(1, nearest.radius) : 99;
+    this.skySunDir[0] = this.sunDir.x; this.skySunDir[1] = this.sunDir.y; this.skySunDir[2] = this.sunDir.z;
+    this.skyUpDir[0] = this.upDir.x; this.skyUpDir[1] = this.upDir.y; this.skyUpDir[2] = this.upDir.z;
+    this.skyAtmoCol[0] = nearest.atmoColor[0]; this.skyAtmoCol[1] = nearest.atmoColor[1]; this.skyAtmoCol[2] = nearest.atmoColor[2];
+    this.rockySkyDome.update(elapsed, exposure, rockyAltRatio, this.skySunDir, this.skyUpDir, this.skyAtmoCol, this.effStarCol);
     this.terrain.update(
       nearest,
       camX,
@@ -194,6 +209,7 @@ export class BodyEnv {
     this.disposed = true;
     this.nearestBody = null;
     this.stormDive.dispose();
+    this.rockySkyDome.dispose();
     this.terrain.dispose();
   }
 }

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  BH_SEEDS, BINARY_SEEDS, BIOME_SEEDS, DIVE_SEEDS, LANDMARK_SEEDS, SCALE_SEEDS, STAR_SEEDS,
+  BH_SEEDS, BINARY_SEEDS, BIOME_SEEDS, DIVE_SEEDS, GALACTIC_SEEDS, LANDMARK_SEEDS, SCALE_SEEDS, STAR_SEEDS,
 } from '../lab/seedBank';
 import { resolveDiveBiome } from '../render/stormDiveBiomes';
 import type { LandmarkType } from '../shaders/deepSkyLandmarks';
 import { AU_TO_U } from './constants';
+import { sampleGalacticField } from './galacticField';
 import { InterstellarController } from './interstellarController';
 import {
   applyCruisePinpointsFromBearing, createInterstellarCruiseState,
@@ -132,4 +133,31 @@ test('interstellarCruise bell fades to void mid-transit and latches fixed 3D bea
   };
   applyCruisePinpointsFromBearing(ir, snap, st, 1, 0, 0);
   assert.ok(ir.cruiseTarget.rz < -20000 && ir.cruiseOrigin.rz > 20000);
+});
+
+test('seedBank GALACTIC_SEEDS match expected cosmic regions, badges, and clusters', () => {
+  assert.equal(sampleGalacticField(...GALACTIC_SEEDS.home).region, 'arm');
+
+  const armOBG = sampleGalacticField(...GALACTIC_SEEDS.armOB);
+  const armOBS = generateSystemFromCoords(...GALACTIC_SEEDS.armOB);
+  assert.equal(armOBG.region, 'arm');
+  assert.ok(armOBS.badge === 'O-STAR' || armOBS.badge === 'B-STAR', `got ${armOBS.badge}`);
+
+  const denseG = sampleGalacticField(...GALACTIC_SEEDS.denseCore);
+  const denseS = generateSystemFromCoords(...GALACTIC_SEEDS.denseCore);
+  assert.equal(denseG.region, 'dense_core');
+  assert.equal(denseS.badge, 'DENSE CORE');
+  assert.equal(denseS.coreCluster?.kind, 'dense');
+
+  const extG = sampleGalacticField(...GALACTIC_SEEDS.extremeCore);
+  const extS = generateSystemFromCoords(...GALACTIC_SEEDS.extremeCore);
+  assert.equal(extG.region, 'extreme_core');
+  assert.equal(extS.badge, 'SGR A* CORE');
+  assert.equal(extS.coreCluster?.kind, 'extreme');
+  assert.ok(extS.coreCluster.sStars.length >= 6 && extS.coreCluster.sStars.length <= 12);
+
+  assert.equal(sampleGalacticField(...GALACTIC_SEEDS.halo).region, 'halo');
+  const voidG = sampleGalacticField(...GALACTIC_SEEDS.void);
+  assert.equal(voidG.region, 'void');
+  assert.ok(voidG.voidFactor > 0.9 && voidG.neighbors.length > 0);
 });

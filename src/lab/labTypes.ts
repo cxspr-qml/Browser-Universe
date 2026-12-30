@@ -3,7 +3,7 @@ import type { InputController } from '../engine/InputController';
 import type { DiveBiomeId } from '../render/stormDiveBiomes';
 import type { ShipState, StarSystem } from '../types/space';
 
-export type LabTabId = 'stars' | 'worlds' | 'dives' | 'optics' | 'sky' | 'ship';
+export type LabTabId = 'stars' | 'worlds' | 'dives' | 'optics' | 'sky' | 'galactic' | 'ship';
 
 export type Pass15PresetId =
   | 'star-O' | 'star-B' | 'star-A' | 'star-F' | 'star-G' | 'star-K' | 'star-M'
@@ -19,6 +19,7 @@ export type Pass15PresetId =
   | 'bh-dormant' | 'bh-xray'
   | 'lm-spiral-galaxy' | 'lm-globular-cluster' | 'lm-ring-nebula'
   | 'lm-horsehead-nebula' | 'lm-pillars-of-creation' | 'lm-crab-nebula' | 'lm-einstein-ring'
+  | 'gal-home' | 'gal-arm-ob' | 'gal-dense-core' | 'gal-extreme-core' | 'gal-halo' | 'gal-void'
   | 'rear-stickers';
 
 export interface LabPresetDef {
@@ -44,6 +45,10 @@ export interface LabTelemetrySnapshot {
   readonly cruisePhase: string;
   readonly cockpitDraws: number;
   readonly spaceDraws: number;
+  readonly region?: string;
+  readonly rCore?: number;
+  readonly voidFactor?: number;
+  readonly sStarCount?: number;
 }
 
 export interface LabEngineHost {

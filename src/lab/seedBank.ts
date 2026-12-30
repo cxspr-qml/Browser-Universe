@@ -12,6 +12,7 @@ export const LAB_TABS: readonly { readonly id: LabTabId; readonly label: string 
   { id: 'dives', label: 'Dives' },
   { id: 'optics', label: 'Optics' },
   { id: 'sky', label: 'BH/Sky' },
+  { id: 'galactic', label: 'Galactic' },
   { id: 'ship', label: 'Ship' },
 ];
 
@@ -76,6 +77,15 @@ export const LANDMARK_SEEDS: Record<LandmarkType, Coords3> = {
   'einstein-ring': [21, -9, 4],
 };
 
+export const GALACTIC_SEEDS = {
+  home: [14, -3, 8] as Coords3,
+  armOB: [51, 0, 10] as Coords3,
+  denseCore: [-16, 0, -435] as Coords3,
+  extremeCore: [2, -2, -401] as Coords3,
+  halo: [0, 320, -400] as Coords3,
+  void: [0, 0, 1800] as Coords3,
+} as const;
+
 export const LAB_PRESETS: readonly LabPresetDef[] = [
   { id: 'star-O', tab: 'stars', label: 'O-Star' },
   { id: 'star-B', tab: 'stars', label: 'B-Star' },
@@ -128,12 +138,18 @@ export const LAB_PRESETS: readonly LabPresetDef[] = [
   { id: 'lm-crab-nebula', tab: 'sky', label: 'Crab Neb.' },
   { id: 'lm-einstein-ring', tab: 'sky', label: 'Einstein R.' },
 
+  { id: 'gal-home', tab: 'galactic', label: 'Home Disk' },
+  { id: 'gal-arm-ob', tab: 'galactic', label: 'Arm OB' },
+  { id: 'gal-dense-core', tab: 'galactic', label: 'Dense Core' },
+  { id: 'gal-extreme-core', tab: 'galactic', label: 'Sgr A* Core' },
+  { id: 'gal-halo', tab: 'galactic', label: 'Halo' },
+  { id: 'gal-void', tab: 'galactic', label: 'Void' },
+
   { id: 'rear-stickers', tab: 'ship', label: 'Rear Stickers' },
 ];
 
 export const FUTURE_BADGES: readonly LabFutureBadge[] = [
-  { tab: 'sky', label: 'Galactic Cores', note: 'Scheduled: Pass 16' },
-  { tab: 'sky', label: 'Wormhole Transit', note: 'Scheduled: Pass 16' },
-  { tab: 'sky', label: '3-Layer BH Interior', note: 'Scheduled: Pass 16' },
-  { tab: 'ship', label: 'Android Pilot', note: 'Scheduled: Pass 16' },
+  { tab: 'sky', label: 'Wormhole Transit', note: 'Scheduled: Pass 17' },
+  { tab: 'sky', label: '3-Layer BH Interior', note: 'Scheduled: Pass 17' },
+  { tab: 'ship', label: 'Android Pilot', note: 'Scheduled: Pass 17' },
 ];

@@ -107,12 +107,26 @@ export function mountPass15Lab(host: LabEngineHost): Pass15LabHandle {
     }
   };
 
+  const formatGalacticSuffix = (): string => {
+    const tel = host.getTelemetry?.();
+    const sys = host.getSystem();
+    const region = tel?.region ?? sys.galactic?.region;
+    const rCore = tel?.rCore ?? sys.galactic?.rCore;
+    const voidFactor = tel?.voidFactor ?? sys.galactic?.voidFactor;
+    const sStars = tel?.sStarCount ?? sys.coreCluster?.sStars.length ?? 0;
+    if (!region) return '';
+    const rText = rCore !== undefined ? ` r=${Math.round(rCore)}` : '';
+    const vText = voidFactor !== undefined && voidFactor > 0.05 ? ` v=${voidFactor.toFixed(2)}` : '';
+    const sText = sStars > 0 ? ` S=${sStars}` : '';
+    return ` · ${region}${rText}${vText}${sText}`;
+  };
+
   const goto = (id: Pass15PresetId): string => {
     if (disposed) return 'disposed';
     const def = LAB_PRESETS.find((p) => p.id === id);
     const label = applyPass15Preset(host, id);
     current = id;
-    status.textContent = label;
+    status.textContent = `${label}${formatGalacticSuffix()}`;
     if (def && def.tab !== activeTab) renderTab(def.tab);
     else presetBtns.forEach((b, k) => {
       const on = k === id;

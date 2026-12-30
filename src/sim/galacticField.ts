@@ -162,7 +162,7 @@ export function sampleGalacticField(gx: number, gy: number, gz: number): Galacti
     if (c.dist < 1e-3) continue;
     const invD = 1 / c.dist;
     const isHomeReceding = c.node.id === host.id;
-    const angRadius = Math.max(0.015, Math.min(0.42, Math.atan2(c.node.radius * 0.85, c.dist)));
+    const angRadius = Math.max(0.015, Math.min(0.24, Math.atan2(c.node.radius * 0.45, c.dist)));
     neighbors.push({
       dirX: c.dx * invD,
       dirY: c.dy * invD,

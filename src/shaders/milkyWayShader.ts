@@ -79,10 +79,10 @@ vec3 evalNeighbor(vec3 rd, vec3 gDir, vec4 info, vec4 gCol, float idx) {
   } else {
     disk = exp(-r * 2.7) * 0.68;
   }
-  float edge = 1.0 - smoothstep(1.35, 2.2, r);
-  vec3 coreC = mix(vec3(1.0, 0.90, 0.72), gCol.rgb, 0.25);
-  float voidBoost = mix(0.48, 1.38, uVoidFactor);
-  return (coreC * bulge + gCol.rgb * disk * 0.95) * edge * bright * voidBoost * 0.62;
+  float edge = 1.0 - smoothstep(1.15, 2.0, r);
+  vec3 coreC = mix(vec3(1.0, 0.88, 0.68), gCol.rgb, 0.25);
+  float voidBoost = mix(0.42, 1.05, uVoidFactor);
+  return (coreC * bulge + gCol.rgb * disk * 0.85) * edge * bright * voidBoost * 0.36;
 }
 
 void main() {
@@ -92,7 +92,7 @@ void main() {
 
   // Void background darkens in intergalactic space while keeping deep cosmic indigo tone.
   vec3 bgVoid = mix(uVoidA, uVoidB, smoothstep(-0.85, 0.85, rd.y * 0.72 + rd.x * 0.32));
-  vec3 col = bgVoid * mix(1.0, 0.42, vf);
+  vec3 col = bgVoid * mix(0.92, 0.28, vf);
 
   vec3 gUp = normalize(uGalUp);
   float rdUp = dot(rd, gUp);
@@ -128,15 +128,16 @@ void main() {
         vec3 barDir = gX * cos(barAng) + gZ * sin(barAng);
         vec3 barPerp = -gX * sin(barAng) + gZ * cos(barAng);
         float barLen = diskR * 0.19;
-        float jitter = ignUnit(gl_FragCoord.xy);
         float trans = 1.0;
         vec3 volAcc = vec3(0.0);
         float coreBoost = smoothstep(-0.15, 0.92, dot(rd, normalize(uCoreDir)));
 
         for (int i = 0; i < 12; i++) {
-          float u = (float(i) + jitter) / 12.0;
+          // Smooth midpoint stepping avoids magnified checkerboard artifacts in 256-512 cubemaps.
+          float u = (float(i) + 0.5) / 12.0;
           float t = tMin + span * (u * (0.42 + 0.58 * u));
           float dt = span * (0.42 + 1.16 * u) / 12.0;
+          float dtNorm = dt / diskR;
           vec3 p = ro + rd * t;
           float py = dot(p, gUp);
           vec3 ph = p - gUp * py;
@@ -162,7 +163,7 @@ void main() {
             float radial = exp(-rn * 2.35) * (1.0 - smoothstep(0.86, 1.24, rn));
             float clump = fbm2Oct(p * 0.0085 + uSeedOffset);
             float diskD = radial * exp(-yn * yn * 1.30) * (0.28 + 0.92 * arm) * (0.62 + 0.72 * clump);
-            float bulgeD = (exp(-rb * rb * 24.0) * 2.25 + exp(-rb * 7.2) * 0.78 + bar * 1.15) * (0.82 + 0.36 * clump);
+            float bulgeD = (exp(-rb * rb * 24.0) * 1.65 + exp(-rb * 7.2) * 0.62 + bar * 0.85) * (0.82 + 0.36 * clump);
 
             // Asymmetric Great-Rift dust lane shifted toward the inner trailing arm edge.
             float dustCos = 0.5 + 0.5 * cos(2.0 * (theta + 0.345) - spLog + 0.56);
@@ -173,14 +174,14 @@ void main() {
             vec3 armCol = mix(vec3(0.56, 0.70, 0.96), vec3(0.92, 0.79, 0.64), smoothstep(0.55, 0.12, rn));
             armCol = mix(armCol, uNebulaA, smoothstep(0.68, 0.95, clump) * arm * 0.28);
             armCol = mix(armCol, uNebulaB, smoothstep(0.72, 0.96, dustN) * arm * 0.22);
-            vec3 bulgeCol = mix(vec3(0.98, 0.76, 0.48), vec3(1.00, 0.93, 0.80), exp(-rb * rb * 32.0));
+            vec3 bulgeCol = mix(vec3(0.98, 0.72, 0.44), vec3(1.00, 0.91, 0.76), exp(-rb * rb * 32.0));
 
-            vec3 emit = (armCol * diskD * 0.0028 + bulgeCol * bulgeD * (0.0046 + 0.0022 * coreBoost));
-            float sigma = dustD * 0.0072 + diskD * 0.0005;
-            float stepT = exp(-sigma * dt);
-            volAcc += trans * emit * (dt / max(0.001, 1.0));
+            vec3 emit = armCol * diskD * 0.52 + bulgeCol * bulgeD * (0.44 + 0.22 * coreBoost);
+            float sigma = dustD * 4.2 + diskD * 0.36;
+            float stepT = exp(-sigma * dtNorm);
+            volAcc += trans * emit * dtNorm;
             // Subtle warm scattering floor inside dark rifts keeps dust rich, never flat black.
-            volAcc += trans * (1.0 - stepT) * vec3(0.032, 0.022, 0.048) * 0.35;
+            volAcc += trans * (1.0 - stepT) * vec3(0.032, 0.022, 0.048) * 0.32;
             trans *= stepT;
           }
         }
@@ -197,8 +198,8 @@ void main() {
 
   // Invertible soft HDR keeps bulge peak (~2.0-3.0) unclipped in RGBA8 for canopy reflections.
   vec3 hdr = max(vec3(0.0), col);
-  vec3 enc = hdr / (1.0 + hdr) + (ignUnit(gl_FragCoord.xy) - 0.5) / 255.0;
-  gl_FragColor = vec4(clamp(enc, 0.0, 0.95), 1.0);
+  vec3 enc = hdr / (1.0 + hdr);
+  gl_FragColor = vec4(clamp(enc, 0.0, 0.88), 1.0);
 }`;
 
 export const SKY_VERT = /* glsl */ `
@@ -234,8 +235,8 @@ void main() {
     sDir = remapBhSkyDir(sDir, uBhDir, uCosSkyHalf);
   }
   if (uBeta > 0.001) sDir = applySRaberration(sDir, uVelDir, uBeta, uInvGamma);
-  highp vec3 raw = clamp(textureCube(uCube, sDir).rgb, 0.0, 0.95);
-  mediump vec3 col = raw / max(vec3(0.05), vec3(1.0) - raw);
+  highp vec3 raw = clamp(textureCube(uCube, sDir).rgb, 0.0, 0.88);
+  mediump vec3 col = raw / max(vec3(0.12), vec3(1.0) - raw);
   if (uBeta > 0.001) col = applyDopplerTint(col, dot(wDir, uVelDir), uBeta);
   if (uBlueShift > 0.001) {
     col = mix(col, col * vec3(0.72, 0.90, 1.38) + vec3(0.02, 0.06, 0.14) * uBlueShift, uBlueShift * 0.72);

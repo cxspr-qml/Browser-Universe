@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AetherHudCanvas } from './aetherHudCanvas';
+import { createAetherHudMaterial } from './aetherHudShader';
 import { applyAtlasUv } from './aetherMaterials';
 import type { AetherConsoleHandle, AetherHudState } from './aetherTypes';
 import { MAT_MODE_EMISSIVE, MAT_MODE_ISO, MAT_MODE_LINEAR, MAT_MODE_RADIAL, UberBatchBuilder } from './aetherUberMerge';
@@ -195,7 +196,7 @@ export function buildAetherConsole(
   const hudCanvas = new AetherHudCanvas(), hudPivot = new THREE.Group(); hudPivot.name = 'Cockpit_HUD';
   // Dropped and deepened HUD sits +22 mm clear of the silver console front with zero Z-fighting.
   hudPivot.position.set(0, 0.135, 0.064); hudPivot.rotation.x = 0.18; con.add(hudPivot);
-  const hudGeo = buildCurvedHudGeo(), hudMat = new THREE.MeshBasicMaterial({ map: hudCanvas.texture, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+  const hudGeo = buildCurvedHudGeo(), hudMat = createAetherHudMaterial(hudCanvas.texture);
   const hudMesh = new THREE.Mesh(hudGeo, hudMat); hudMesh.name = 'Aether_Hud_Screen'; hudPivot.add(hudMesh); disposables.push(hudGeo, hudMat);
 
   // Unified opaque lamp assembly (left/right caps, collars, and moving throttle indicator strip) in 1 draw call.

@@ -6,7 +6,7 @@ import type { KeplerElements, StarSystem, Vec3d } from '../../types/space';
 import type { AetherHudState } from './aetherTypes';
 
 const W = 1024, H = 512, OX = 512, OY = 270, ORX = 356, ORY = 148, SEG = 48;
-const LOG_REF = AU_TO_U * 0.28, ACTIVE_DT = 0.09, IDLE_DT = 0.20, MAX_ETA = 1.3;
+const LOG_REF = AU_TO_U * 0.28, ACTIVE_DT = 0.10, IDLE_DT = 0.20, MAX_ETA = 1.3;
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, monospace';
 const SANS = 'system-ui, -apple-system, sans-serif';
 
@@ -145,36 +145,38 @@ export class AetherHudCanvas {
 
   private drawTopBar(hud: AetherHudState, dvr: number, isW: boolean, al: number): void {
     const c = this.ctx, { state, speed, grav, btnState } = hud, alCol = al === 2 ? '#ff2230' : al === 1 ? '#ffb020' : 'rgba(72,196,255,0.28)';
-    c.fillStyle = al > 0 ? 'rgba(18,8,8,0.92)' : 'rgba(5,16,28,0.80)'; c.fillRect(16, 12, 992, 70); c.strokeStyle = alCol; c.lineWidth = al > 0 ? 2 : 1.5; c.strokeRect(16, 12, 992, 70);
+    c.fillStyle = al > 0 ? 'rgba(18,8,8,0.92)' : 'rgba(5,16,28,0.80)'; c.fillRect(16, 12, 992, 70); c.strokeStyle = alCol; c.lineWidth = al > 0 ? 2 : 1.5; c.strokeRect(16.5, 12.5, 991, 69);
     const tag = isW ? 'WARP' : btnState.leftKind === 'ESCAPE' ? 'ESCAPE' : btnState.leftKind === 'SURGE' || state.surgeTimer > 0 ? 'SURGE' : state.engineOn ? 'CRUISE' : 'DRIFT';
     const col = tag === 'WARP' ? '#38a6ff' : tag === 'ESCAPE' ? '#ffb020' : tag === 'SURGE' ? '#00e5ff' : tag === 'CRUISE' ? '#ff4452' : '#ffc06a';
     c.fillStyle = tag === 'WARP' ? 'rgba(26,144,255,0.22)' : tag === 'ESCAPE' ? 'rgba(255,176,32,0.24)' : tag === 'SURGE' ? 'rgba(0,229,255,0.20)' : tag === 'CRUISE' ? 'rgba(255,34,48,0.22)' : 'rgba(255,192,106,0.16)';
     c.fillRect(26, 22, 162, 50); c.strokeStyle = col; c.lineWidth = 2; c.strokeRect(26, 22, 162, 50); dot(c, 44, 47, 6.5, col);
     c.font = `700 24px ${SANS}`; c.fillStyle = col; c.fillText(tag, 59, 56);
-    if (speed.gamma > 1.02) { c.fillStyle = 'rgba(255,204,92,0.20)'; c.fillRect(196, 26, 98, 42); c.strokeStyle = '#f6c453'; c.lineWidth = 1.6; c.strokeRect(196, 26, 98, 42); c.font = `700 18px ${MONO}`; c.fillStyle = '#ffd978'; c.fillText(`γ ${speed.gamma.toFixed(2)}`, 207, 53); }
+    if (speed.gamma > 1.02) { c.fillStyle = 'rgba(255,204,92,0.20)'; c.fillRect(196, 26, 98, 42); c.strokeStyle = '#f6c453'; c.lineWidth = 1.6; c.strokeRect(196.5, 26.5, 97, 41); c.font = `700 18px ${MONO}`; c.fillStyle = '#ffd978'; c.fillText(`γ ${speed.gamma.toFixed(2)}`, 207, 53); }
     else { c.font = `700 16px ${MONO}`; c.fillStyle = 'rgba(186,218,238,0.72)'; c.fillText('γ 1.00', 206, 53); }
     const gx0 = 308, gwW = 474, eta = Math.max(0, grav.escapeRatio); c.save(); c.globalAlpha = al > 0 ? 1 : state.engineOn || isW || grav.visible ? 1 : 0.72;
     if (al > 0) { c.fillStyle = al === 2 ? 'rgba(42,6,10,0.92)' : 'rgba(34,20,4,0.92)'; c.fillRect(gx0 - 8, 16, gwW + 16, 62); }
-    c.font = `700 16px ${MONO}`; c.fillStyle = al === 2 ? '#ffb4ba' : al === 1 ? '#ffd580' : '#eaf6ff'; c.fillText(`WELL: ${(grav.visible ? grav.bodyName : state.nearestName).toUpperCase().slice(0, 14)}`, gx0, 35);
+    c.font = `700 17px ${MONO}`; c.fillStyle = al === 2 ? '#ffb4ba' : al === 1 ? '#ffd580' : '#eaf6ff'; c.fillText(`WELL: ${(grav.visible ? grav.bodyName : state.nearestName).toUpperCase().slice(0, 14)}`, gx0, 35);
     c.textAlign = 'right'; c.fillStyle = eta >= 1 ? '#7ee8c4' : al === 2 ? '#ff6b72' : '#ffd27d'; c.fillText(`Δvr ${dvr >= 0 ? '+' : ''}${Math.abs(dvr) >= 100 ? Math.round(dvr) : dvr.toFixed(1)} km/s  η ${Math.min(9.99, eta).toFixed(2)} ${dvr >= 0 ? '↗' : '↘'}`, gx0 + gwW, 35);
-    c.fillStyle = 'rgba(14,36,56,0.92)'; c.fillRect(gx0, 42, gwW, 18); c.fillStyle = eta >= 1 ? '#48d8a8' : eta >= 0.707 ? '#48c4ff' : al === 2 ? '#ff2230' : '#f2a84b'; c.fillRect(gx0, 42, Math.min(1, eta / MAX_ETA) * gwW, 18);
-    c.strokeStyle = '#eaf6ff'; c.lineWidth = 2; c.font = `700 11px ${MONO}`; c.textAlign = 'center';
-    for (const tk of [0.707, 1.0]) { const tx = gx0 + (tk / MAX_ETA) * gwW; c.beginPath(); c.moveTo(tx, 39); c.lineTo(tx, 63); c.stroke(); c.fillStyle = 'rgba(220,242,255,0.95)'; c.fillText(tk === 1 ? '1.0' : '0.707', tx, 75); }
+    c.fillStyle = 'rgba(14,36,56,0.92)'; c.fillRect(gx0, 42, gwW, 18); c.fillStyle = eta >= 1 ? '#48d8a8' : eta >= 0.707 ? '#48c4ff' : al === 2 ? '#ff2230' : '#f2a84b'; c.fillRect(gx0, 42, Math.round(Math.min(1, eta / MAX_ETA) * gwW), 18);
+    c.strokeStyle = '#eaf6ff'; c.lineWidth = 2; c.font = `700 14px ${MONO}`; c.textAlign = 'center';
+    for (const tk of [0.707, 1.0]) { const tx = Math.round(gx0 + (tk / MAX_ETA) * gwW); c.beginPath(); c.moveTo(tx, 39); c.lineTo(tx, 63); c.stroke(); c.fillStyle = 'rgba(220,242,255,0.95)'; c.fillText(tk === 1 ? '1.0' : '0.707', tx, 77); }
     c.restore(); c.font = `700 35px ${MONO}`; c.fillStyle = '#eaf6ff'; c.textAlign = 'right'; c.fillText(isW ? '---' : speed.fullText, 994, 59, 200); c.textAlign = 'left';
   }
   private drawRails(hud: AetherHudState, gravG: number): void {
     const c = this.ctx, { state, warp } = hud, rY = 138, rH = 268, bh = warp.phase !== 'idle' ? 1 : state.engineOn ? 0.25 + 0.75 * clamp01(state.throttle / MAX_C_FRACTION) : 0.1, gl = clamp01(gravG / 6);
-    c.fillStyle = 'rgba(5,16,28,0.72)'; c.fillRect(16, 90, 64, 360); c.fillRect(944, 90, 64, 360); c.strokeStyle = 'rgba(72,196,255,0.24)'; c.lineWidth = 1.4; c.strokeRect(16, 90, 64, 360); c.strokeRect(944, 90, 64, 360);
-    c.textAlign = 'center'; c.font = `700 14px ${MONO}`; c.fillStyle = '#8ad8ff'; c.fillText('BH', 48, 110); c.fillText('OUT', 48, 127);
+    c.fillStyle = 'rgba(5,16,28,0.72)'; c.fillRect(16, 90, 64, 360); c.fillRect(944, 90, 64, 360); c.strokeStyle = 'rgba(72,196,255,0.24)'; c.lineWidth = 1.4; c.strokeRect(16.5, 90.5, 63, 359); c.strokeRect(944.5, 90.5, 63, 359);
+    c.textAlign = 'center'; c.font = `700 15px ${MONO}`; c.fillStyle = '#8ad8ff'; c.fillText('BH', 48, 110); c.fillText('OUT', 48, 128);
     c.fillStyle = 'rgba(16,44,68,0.88)'; c.fillRect(36, rY, 24, rH);
+    const bhH = Math.round(rH * bh);
     const g = c.createLinearGradient(0, rY + rH, 0, rY); g.addColorStop(0, '#ff2230'); g.addColorStop(0.55, '#ff6b4a'); g.addColorStop(1, '#1a90ff');
-    c.fillStyle = g; c.fillRect(36, rY + rH - rH * bh, 24, rH * bh); c.strokeStyle = 'rgba(3,10,18,0.68)'; c.lineWidth = 1.5;
-    for (let s = 1; s < 8; s++) { const sy = rY + (s / 8) * rH; c.beginPath(); c.moveTo(36, sy); c.lineTo(60, sy); c.stroke(); }
-    c.font = `700 15px ${MONO}`; c.fillStyle = '#eaf6ff'; c.fillText(`${Math.round(bh * 100)}%`, 48, 434);
-    c.font = `700 14px ${MONO}`; c.fillStyle = gravG >= 4 ? '#ff8a90' : gravG >= 1.5 ? '#ffd27d' : '#8ad8ff'; c.fillText('GRAV', 976, 110); c.fillText(`${gravG >= 10 ? gravG.toFixed(0) : gravG.toFixed(1)}g`, 976, 127);
-    c.fillStyle = 'rgba(16,44,68,0.88)'; c.fillRect(964, rY, 24, 186); c.fillStyle = gravG >= 4 ? '#ff2230' : gravG >= 1.5 ? '#ffb020' : '#5eead4'; c.fillRect(964, rY + 186 * (1 - gl), 24, 186 * gl);
-    c.strokeStyle = 'rgba(72,196,255,0.24)'; c.beginPath(); c.moveTo(954, 340); c.lineTo(998, 340); c.stroke();
-    dot(c, 976, 360, 7, '#5eead4'); c.font = `700 12px ${MONO}`; c.fillStyle = '#c4eaff'; c.fillText('SPR', 976, 382);
+    c.fillStyle = g; c.fillRect(36, rY + rH - bhH, 24, bhH); c.strokeStyle = 'rgba(3,10,18,0.68)'; c.lineWidth = 1.5;
+    for (let s = 1; s < 8; s++) { const sy = Math.round(rY + (s / 8) * rH) + 0.5; c.beginPath(); c.moveTo(36, sy); c.lineTo(60, sy); c.stroke(); }
+    c.font = `700 16px ${MONO}`; c.fillStyle = '#eaf6ff'; c.fillText(`${Math.round(bh * 100)}%`, 48, 434);
+    c.font = `700 15px ${MONO}`; c.fillStyle = gravG >= 4 ? '#ff8a90' : gravG >= 1.5 ? '#ffd27d' : '#8ad8ff'; c.fillText('GRAV', 976, 110); c.fillText(`${gravG >= 10 ? gravG.toFixed(0) : gravG.toFixed(1)}g`, 976, 128);
+    const glH = Math.round(186 * gl);
+    c.fillStyle = 'rgba(16,44,68,0.88)'; c.fillRect(964, rY, 24, 186); c.fillStyle = gravG >= 4 ? '#ff2230' : gravG >= 1.5 ? '#ffb020' : '#5eead4'; c.fillRect(964, rY + 186 - glH, 24, glH);
+    c.strokeStyle = 'rgba(72,196,255,0.24)'; c.beginPath(); c.moveTo(954, 340.5); c.lineTo(998, 340.5); c.stroke();
+    dot(c, 976, 360, 7, '#5eead4'); c.font = `700 14px ${MONO}`; c.fillStyle = '#c4eaff'; c.fillText('SPR', 976, 382);
     dot(c, 976, 405, 7, '#48c4ff'); c.fillStyle = '#c4eaff'; c.fillText('HUL', 976, 427); c.fillStyle = '#7ee8c4'; c.fillText('100%', 976, 444); c.textAlign = 'left';
   }
   private drawCruise(cr: NonNullable<AetherHudState['cruise']>): void {
@@ -208,9 +210,9 @@ export class AetherHudCanvas {
   }
   private drawStrip(hud: AetherHudState, al: number): void {
     const c = this.ctx; c.fillStyle = al > 0 ? 'rgba(20,8,8,0.92)' : 'rgba(5,16,28,0.82)'; c.fillRect(16, 458, 992, 44);
-    c.strokeStyle = al === 2 ? '#ff2230' : al === 1 ? '#ffb020' : 'rgba(72,196,255,0.28)'; c.lineWidth = 1.4; c.strokeRect(16, 458, 992, 44);
+    c.strokeStyle = al === 2 ? '#ff2230' : al === 1 ? '#ffb020' : 'rgba(72,196,255,0.28)'; c.lineWidth = 1.4; c.strokeRect(16.5, 458.5, 991, 43);
     c.font = `700 18px ${MONO}`; c.fillStyle = '#eaf6ff'; c.textAlign = 'left'; c.fillText(fmtScienceStrip(hud, this.lastDistText), 32, 486, 700);
-    c.textAlign = 'right'; c.font = `700 16px ${MONO}`; c.fillStyle = al === 2 ? '#ff8a90' : al === 1 ? '#ffd27d' : '#7ee8c4';
+    c.textAlign = 'right'; c.font = `700 17px ${MONO}`; c.fillStyle = al === 2 ? '#ff8a90' : al === 1 ? '#ffd27d' : '#7ee8c4';
     c.fillText(al === 2 ? 'HORIZON LOCK · AETHER-09' : al === 1 ? 'WELL ALERT · AETHER-09' : 'NAV LOCK · AETHER-09', 992, 486); c.textAlign = 'left';
   }
   private project(x: number, y: number, z: number, out: [number, number], scale = 1): void {
@@ -231,9 +233,9 @@ export class AetherHudCanvas {
     const c = this.cacheCtx; c.clearRect(0, 0, W, H);
     const bg = c.createRadialGradient(512, 256, 40, 512, 256, 560);
     bg.addColorStop(0, 'rgba(7,24,40,0.92)'); bg.addColorStop(0.78, 'rgba(3,10,18,0.89)'); bg.addColorStop(1, 'rgba(3,10,18,0.74)');
-    c.fillStyle = bg; c.fillRect(4, 4, W - 8, H - 8); c.strokeStyle = 'rgba(72,196,255,0.22)'; c.lineWidth = 1.5; c.strokeRect(5, 5, W - 10, H - 10);
+    c.fillStyle = bg; c.fillRect(4, 4, W - 8, H - 8); c.strokeStyle = 'rgba(72,196,255,0.22)'; c.lineWidth = 1.5; c.strokeRect(4.5, 4.5, W - 9, H - 9);
     c.strokeStyle = 'rgba(72,196,255,0.08)'; c.lineWidth = 1; c.beginPath();
-    for (let gx = 104; gx < 928; gx += 52) { c.moveTo(gx, 92); c.lineTo(gx, 448); } for (let gy = 106; gy < 448; gy += 48) { c.moveTo(92, gy); c.lineTo(932, gy); } c.stroke();
+    for (let gx = 104; gx < 928; gx += 52) { c.moveTo(gx + 0.5, 92); c.lineTo(gx + 0.5, 448); } for (let gy = 106; gy < 448; gy += 48) { c.moveTo(92, gy + 0.5); c.lineTo(932, gy + 0.5); } c.stroke();
     const o = this.orbitCtx; o.clearRect(0, 0, W, H); o.strokeStyle = 'rgba(72,196,255,0.16)'; o.lineWidth = 1.4;
     o.beginPath(); o.moveTo(OX - 372, OY); o.lineTo(OX + 372, OY); o.moveTo(OX, OY - 160); o.lineTo(OX, OY + 160); o.stroke();
     const bm = (sys.belt.innerR + sys.belt.outerR) * 0.5, bs = (sys.belt.outerR - sys.belt.innerR) * 0.6;

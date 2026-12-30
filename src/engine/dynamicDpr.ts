@@ -2,8 +2,9 @@ const FALLBACK_MIN_DPR = 1.0;
 const HIGH_DPR_THRESHOLD = 2.0;
 const MAX_DPR_CAP = 1.5;
 const MOBILE_DPR_CAP = 1.25;
+const MOBILE_MID_DPR = 1.15;
 const SLOW_FRAME_MS = 16.8;
-const MOBILE_SLOW_FRAME_MS = 15.0;
+const MOBILE_SLOW_FRAME_MS = 15.8;
 const OVERLOAD_FRAME_MS = 20.0;
 const FAST_FRAME_MS = 13.5;
 const EMA_ALPHA = 0.1;
@@ -80,9 +81,9 @@ export class DynamicDprScaler {
       this.slowFrames++;
       this.fastFrames = 0;
       if (this.slowFrames >= SLOW_WINDOW_FRAMES && this.current > FALLBACK_MIN_DPR + 1e-4) {
-        // Mobile portrait, tablet, and high-DPR devices drop directly to 1.0x after sustained >15 ms EMA.
+        // Stepped mobile ramp (1.25 -> 1.15 -> 1.0) preserves HUD clarity before dropping to 1.0x.
         const next = this.mobileOrHighDpr
-          ? FALLBACK_MIN_DPR
+          ? (this.current > MOBILE_MID_DPR + 1e-4 ? MOBILE_MID_DPR : FALLBACK_MIN_DPR)
           : Math.max(FALLBACK_MIN_DPR, Math.round((this.current - STEP_DOWN) * 100) / 100);
         if (next !== this.current) {
           this.current = next; this.slowFrames = 0; this.cooldown = DOWN_COOLDOWN_FRAMES;

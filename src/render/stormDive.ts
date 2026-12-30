@@ -115,7 +115,7 @@ export class StormDiveRenderer {
     starLum = 1, camX = 0, camY = 0, camZ = 0
   ): void {
     if (this.disposed) return;
-    if (!body || phase.phase === 'orbit' || phase.atmo01 <= 0.002) {
+    if (!body || !phase.isGasDive || phase.phase === 'orbit' || phase.atmo01 <= 0.002) {
       if (this.group.visible) this.clearFlashes();
       this.group.visible = false; this.coreMesh.visible = false;
       this.redLamp = 0; this.lastBodyId = ''; return;

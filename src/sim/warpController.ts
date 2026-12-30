@@ -1,5 +1,5 @@
 import { smoothstep } from './math';
-import type { WarpPhase, WarpSnapshot } from '../types/space';
+import type { GalacticSample, WarpPhase, WarpSnapshot } from '../types/space';
 
 export const WARP_DURATION = 3.0;
 export const WARP_SPOOL_END = 0.8;
@@ -43,16 +43,18 @@ export class WarpController {
     currentGz: number,
     yaw: number,
     pitch: number,
-    baseFov = 60
+    baseFov = 60,
+    galactic?: GalacticSample
   ): boolean {
     if (this.phase !== 'idle') return false;
     // Step galactic coordinates in facing direction (guaranteed non-zero step)
     const fx = -Math.sin(yaw) * Math.cos(pitch);
     const fy = Math.sin(pitch);
     const fz = -Math.cos(yaw) * Math.cos(pitch);
-    let sx = Math.round(fx * 2);
-    let sy = Math.round(fy * 1.4);
-    let sz = Math.round(fz * 2);
+    const voidScale = galactic ? 1 + Math.max(0, Math.min(1, galactic.voidFactor)) * 0.8 : 1;
+    let sx = Math.round(fx * 2 * voidScale);
+    let sy = Math.round(fy * 2.2 * voidScale);
+    let sz = Math.round(fz * 2 * voidScale);
     if (sx === 0 && sy === 0 && sz === 0) sz = -1;
 
     this.targetGx = currentGx + sx;

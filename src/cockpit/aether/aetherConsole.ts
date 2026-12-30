@@ -41,7 +41,7 @@ void main() {
 }`;
 
 function drawLampCell(g: CanvasRenderingContext2D, ox: number, oy: number, label: string, coreCol: string, edgeCol: string): void {
-  g.save(); g.translate(ox, oy); g.scale(2, 2);
+  g.save(); g.translate(ox, oy);
   const bg = g.createRadialGradient(128, 128, 10, 128, 128, 128);
   bg.addColorStop(0, coreCol); bg.addColorStop(0.52, edgeCol); bg.addColorStop(1, '#050306'); g.fillStyle = bg; g.fillRect(0, 0, 256, 256);
   g.strokeStyle = 'rgba(0,0,0,0.62)'; g.lineWidth = 3.2;
@@ -54,10 +54,10 @@ function drawLampCell(g: CanvasRenderingContext2D, ox: number, oy: number, label
   g.shadowColor = 'rgba(0,0,0,0.85)'; g.shadowBlur = 8; g.fillStyle = '#ffffff'; g.fillText(label, 128, 129); g.restore();
 }
 function makeLampAtlas(): THREE.CanvasTexture {
-  const c = document.createElement('canvas'); c.width = 1024; c.height = 1024;
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
   const g = c.getContext('2d'); if (!g) throw new Error('Could not create 2D context for lamp atlas');
-  drawLampCell(g, 0, 0, 'WARP', '#1a90ff', '#06338c'); drawLampCell(g, 512, 0, 'SURGE', '#00e5ff', '#005f73');
-  drawLampCell(g, 0, 512, 'ESCAPE', '#ffb020', '#8c2d00'); drawLampCell(g, 512, 512, 'START', '#ff2230', '#780610');
+  drawLampCell(g, 0, 0, 'WARP', '#1a90ff', '#06338c'); drawLampCell(g, 256, 0, 'SURGE', '#00e5ff', '#005f73');
+  drawLampCell(g, 0, 256, 'ESCAPE', '#ffb020', '#8c2d00'); drawLampCell(g, 256, 256, 'START', '#ff2230', '#780610');
   const tx = new THREE.CanvasTexture(c);
   tx.generateMipmaps = true; tx.minFilter = THREE.LinearMipmapLinearFilter; tx.magFilter = THREE.LinearFilter;
   tx.wrapS = THREE.ClampToEdgeWrapping; tx.wrapT = THREE.ClampToEdgeWrapping; tx.anisotropy = 1; tx.colorSpace = THREE.NoColorSpace; return tx;

@@ -1,4 +1,4 @@
-import type { StarSystem } from '../types/space';
+import type { GalacticSample, StarSystem } from '../types/space';
 import {
   ARRIVAL_THROTTLE_MAX, AU_TO_U, EXPAND_DURATION_S,
   RIM_EXIT_MAX_AU, RIM_EXIT_MIN_AU, RIM_MIN_BETA, RIM_MIN_THROTTLE, SKIP_INTERVAL_S,
@@ -27,6 +27,14 @@ const DEFAULT_BH_RGB: readonly [number, number, number] = [1.0, 0.82, 0.48];
 const RIM_CRUISE_FADE_S = 2.5;
 const CRUISE_SKIP_MIN_BETA = 0.72;
 const MAX_FRAME_DT = 0.1;
+
+function skipIntervalScale(galactic?: GalacticSample): number {
+  if (!galactic) return 1;
+  const density = Math.min(1, galactic.coreDensity * 0.98 + galactic.diskDensity * 0.25);
+  const coreFactor = 1 - 0.45 * density;
+  const voidBoost = 1 + 1.2 * Math.max(0, Math.min(1, galactic.voidFactor));
+  return Math.max(0.55, Math.min(2.2, coreFactor * voidBoost));
+}
 
 function copyPreview(dst: SystemPreview, src: SystemPreview): void {
   dst.gx = src.gx; dst.gy = src.gy; dst.gz = src.gz; dst.seed = src.seed;
@@ -84,18 +92,21 @@ export class InterstellarController {
     return this.phase;
   }
 
-  private stepCoord(baseGx: number, baseGy: number, baseGz: number, fwdX: number, fwdZ: number): void {
-    const len = Math.hypot(fwdX, fwdZ);
+  private stepCoord(
+    baseGx: number, baseGy: number, baseGz: number, fwdX: number, fwdZ: number, fwdY = 0
+  ): void {
+    const len = Math.hypot(fwdX, fwdY, fwdZ);
     const nx = len > 1e-4 ? fwdX / len : 0;
+    const ny = len > 1e-4 ? fwdY / len : 0;
     const nz = len > 1e-4 ? fwdZ / len : -1;
-    let sx = Math.round(nx * 2), sz = Math.round(nz * 2);
-    if (sx === 0 && sz === 0) sz = nz >= 0 ? 1 : -1;
-    copyPreview(this.approaching, previewSystemAt(baseGx + sx, baseGy, baseGz + sz));
+    let sx = Math.round(nx * 2), sy = Math.round(ny * 2), sz = Math.round(nz * 2);
+    if (sx === 0 && sy === 0 && sz === 0) sz = nz >= 0 ? 1 : -1;
+    copyPreview(this.approaching, previewSystemAt(baseGx + sx, baseGy + sy, baseGz + sz));
   }
 
   update(
     dt: number, distFromOriginU: number, beta: number, throttle: number,
-    fwdX: number, fwdZ: number, current: StarSystem
+    fwdX: number, fwdZ: number, current: StarSystem, fwdY = 0, galactic?: GalacticSample
   ): InterstellarSnapshot {
     const safeDt = Math.min(Math.max(dt, 0), MAX_FRAME_DT);
     const rAU = distFromOriginU / AU_TO_U;
@@ -117,7 +128,7 @@ export class InterstellarController {
         this.phase = 'interstellar_cruise';
         this.cruiseElapsed = 0; this.skipTimer = 0; this.skipCount = 0;
         fillPreviewFromSystem(this.receding, current);
-        this.stepCoord(current.gx, current.gy, current.gz, fwdX, fwdZ);
+        this.stepCoord(current.gx, current.gy, current.gz, fwdX, fwdZ, fwdY);
         s.rimBlend = 1; s.ePos = 0; s.eScale = 0; s.expandU = 0;
       } else if (rAU < RIM_EXIT_MIN_AU || (throttle < ARRIVAL_THROTTLE_MAX && beta < ARRIVAL_THROTTLE_MAX)) {
         this.phase = 'in_system';
@@ -138,13 +149,13 @@ export class InterstellarController {
         s.expandU = 0; s.ePos = 0; s.eScale = 0; s.rimBlend = cruiseRim;
       } else {
         if (throttle > ARRIVAL_THROTTLE_MAX && beta >= CRUISE_SKIP_MIN_BETA) {
-          const interval = SKIP_INTERVAL_S * (0.99 / Math.max(0.5, beta));
+          const interval = SKIP_INTERVAL_S * skipIntervalScale(galactic) * (0.99 / Math.max(0.5, beta));
           this.skipTimer += safeDt;
           if (this.skipTimer >= interval) {
             this.skipTimer -= interval;
             this.skipCount += 1;
             copyPreview(this.receding, this.approaching);
-            this.stepCoord(this.receding.gx, this.receding.gy, this.receding.gz, fwdX, fwdZ);
+            this.stepCoord(this.receding.gx, this.receding.gy, this.receding.gz, fwdX, fwdZ, fwdY);
           }
         }
         s.rimBlend = cruiseRim; s.ePos = 0; s.eScale = 0; s.expandU = 0;

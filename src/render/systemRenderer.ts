@@ -6,6 +6,7 @@ import { BELT_MAX_DESKTOP, BELT_MAX_MOBILE } from '../sim/constants';
 import { smoothstep } from '../sim/math';
 import type { StarSystem, Vec3d } from '../types/space';
 import { createAsteroidGeometry, createAsteroidMaterial } from './asteroidField';
+import { CoreClusterLayer } from './coreClusterLayer';
 import { FrostBelt } from './frostBelt';
 import { compressWorldToCamera, type CompressedPoint } from './horizonCompress';
 import { PlanetGlints } from './planetGlints';
@@ -26,6 +27,7 @@ const BELT_BETA_MAX = 0.68;
 export class SystemRenderer {
   readonly root = new THREE.Group();
   readonly analyticStar = new AnalyticStarQuad();
+  readonly coreCluster = new CoreClusterLayer();
   private readonly sphereGeo = new THREE.SphereGeometry(1, 32, 24);
   private nearSphereGeo = new THREE.SphereGeometry(1, 64, 48);
   private readonly quadGeo = new THREE.PlaneGeometry(2, 2);
@@ -83,6 +85,7 @@ export class SystemRenderer {
     const beltCount = Math.min(isHighEnd ? BELT_MAX_DESKTOP : BELT_MAX_MOBILE, sys.belt.count);
     this.belt = new FrostBelt(sys.belt, this.asteroidGeo, this.asteroidMat, beltCount);
     this.root.add(this.belt.mesh); this.disposables.push(this.belt);
+    this.coreCluster.loadSystem(sys); this.root.add(this.coreCluster.group);
   }
 
   setExposure(exposure: number, veilStrength: number, magLimit: number): void {
@@ -93,6 +96,7 @@ export class SystemRenderer {
   private renderCruise(interstellar: InterstellarRenderState): void {
     hideAllNodes(this.starNodes, this.planetNodes, this.bhGroup);
     if (this.belt) this.belt.mesh.visible = false;
+    this.coreCluster.group.visible = false;
     this.analyticStar.setVisible(false); this.prominences.setVisible(false); this.nearestStarHR = 999;
     let gc = 0; const o = interstellar.cruiseOrigin, t = interstellar.cruiseTarget;
     if (o) this.glints.setGlint(gc++, o.rx, o.ry, o.rz, o.r, o.g, o.b, 4.0, 0.72);
@@ -237,18 +241,20 @@ export class SystemRenderer {
       this.belt.mesh.visible = ePos >= 0.95 && beta <= BELT_BETA_MAX;
       if (this.belt.mesh.visible) this.belt.update(camX, camY, camZ, simTime, starACol, beta);
     }
+    this.coreCluster.update(camX, camY, camZ, simTime, warp, interstellar);
   }
 
   clearSystem(): void {
     if (this.activeNearMesh) { this.activeNearMesh.geometry = this.sphereGeo; this.activeNearMesh = null; }
     while (this.root.children.length > 0) this.root.remove(this.root.children[0]);
     for (let i = 0; i < this.disposables.length; i++) this.disposables[i].dispose();
+    this.coreCluster.loadSystem(null);
     this.analyticStar.setVisible(false); this.prominences.setVisible(false); this.promStarIdx = -1; this.nearestStarHR = 999; this.glints.finalize(0, 1);
     this.disposables = []; this.starNodes = []; this.planetNodes = []; this.bhGroup = null; this.bhDiscMat = null; this.belt = null; this.system = null;
   }
 
   dispose(): void {
-    this.clearSystem(); this.analyticStar.dispose(); this.prominences.dispose(); this.granTex?.dispose(); this.granTex = null;
+    this.clearSystem(); this.coreCluster.dispose(); this.analyticStar.dispose(); this.prominences.dispose(); this.granTex?.dispose(); this.granTex = null;
     this.glints.dispose(); this.sphereGeo.dispose(); this.nearSphereGeo.dispose();
     this.quadGeo.dispose(); this.asteroidGeo.dispose(); this.asteroidMat.dispose();
   }

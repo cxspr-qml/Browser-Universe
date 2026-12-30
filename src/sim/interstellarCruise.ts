@@ -1,4 +1,5 @@
 import type { InterstellarRenderState } from '../render/systemNodes';
+import type { GalacticSample } from '../types/space';
 import { SKIP_INTERVAL_S } from './constants';
 import type { InterstellarSnapshot } from './interstellarController';
 import { smoothstep } from './math';
@@ -44,11 +45,14 @@ export function resetInterstellarCruise(state: InterstellarCruiseState): void {
  * Symmetric exit -> interstellar void -> entry density bell for 0.9c rim asteroids.
  * Returns 1 near System A exit (0) and System B entry (1), fading to 0 across mid-transit void.
  */
-export function evalCruiseRimBell(transitT: number): number {
+export function evalCruiseRimBell(transitT: number, galactic?: GalacticSample): number {
   const t = Number.isFinite(transitT) ? Math.max(0, Math.min(1, transitT)) : 0;
   const exitW = 1 - smoothstep(0.0, VOID_EXIT_END, t);
   const entryW = smoothstep(VOID_ENTRY_START, 1.0, t);
-  return Math.max(exitW, entryW);
+  const bell = Math.max(exitW, entryW);
+  if (!galactic) return bell;
+  const densityScale = Math.max(0.05, 1 - 0.85 * galactic.voidFactor + 0.35 * galactic.coreDensity);
+  return bell * densityScale;
 }
 
 /**
@@ -76,7 +80,8 @@ export function stepInterstellarCruise(
   vy: number,
   vz: number,
   speed: number,
-  dt: number
+  dt: number,
+  galactic?: GalacticSample
 ): number {
   const isRimOrCruise = snap.phase === 'rim_exit' || snap.phase === 'interstellar_cruise';
   if (!isRimOrCruise) {
@@ -116,7 +121,7 @@ export function stepInterstellarCruise(
     state.originDir.z = -nz;
   }
 
-  return evalCruiseRimBell(evalCruiseTransitT(snap.cruiseElapsed, safeSpd / 600000));
+  return evalCruiseRimBell(evalCruiseTransitT(snap.cruiseElapsed, safeSpd / 600000), galactic);
 }
 
 export function applyCruisePinpointsFromBearing(

@@ -57,8 +57,8 @@ function periodicFbm(u: number, v: number, seed: number): number {
 }
 
 // CPU-baked seamless toroidal RGBA8 granulation map (no FBOs or float extensions required).
-export function createGranulationTexture(_isHighEnd = false): THREE.DataTexture {
-  const size = TEX_RES;
+export function createGranulationTexture(isHighEnd = false): THREE.DataTexture {
+  const size = isHighEnd ? TEX_RES : 256;
   const data = new Uint8Array(size * size * 4);
   const rng = createRng(DEFAULT_SEED);
   const cellCount = GRID_CELLS * GRID_CELLS;
@@ -128,28 +128,31 @@ export function createGranulationTexture(_isHighEnd = false): THREE.DataTexture 
           const idx = rowOffset + nx;
           const dx = seedX[idx] + wrapX - gx;
           const dy = seedY[idx] + wrapY - gy;
-          const d = Math.sqrt(dx * dx + dy * dy);
-          if (d < f1) {
+          const d2 = dx * dx + dy * dy;
+          if (d2 < f1) {
             f3 = f2;
             f2 = f1;
-            f1 = d;
+            f1 = d2;
             bestBright = seedBright[idx];
             bestPore = seedPore[idx];
-          } else if (d < f2) {
+          } else if (d2 < f2) {
             f3 = f2;
-            f2 = d;
-          } else if (d < f3) {
-            f3 = d;
+            f2 = d2;
+          } else if (d2 < f3) {
+            f3 = d2;
           }
         }
       }
 
-      const edge = Math.max(0, f2 - f1);
+      const d1 = Math.sqrt(f1);
+      const d2 = Math.sqrt(f2);
+      const d3 = Math.sqrt(f3);
+      const edge = Math.max(0, d2 - d1);
       // Pure Euclidean f2 - f1: unbroken core below 0.015, soft pillowy shoulder out to 0.22.
       const laneMask = Math.pow(smoothstep(0.015, 0.22, edge), 0.78);
 
       // Softly rounded convex granule dome rising organically out of the warm intergranular lane.
-      const normDist = clamp01(f1 / 0.80);
+      const normDist = clamp01(d1 / 0.80);
       const parabolic = 1 - normDist * normDist * 0.72;
       const dome = clamp01((parabolic * 0.68 + smoothstep(0, 1, 1 - normDist) * 0.32) * bestBright);
 
@@ -158,7 +161,7 @@ export function createGranulationTexture(_isHighEnd = false): THREE.DataTexture 
       const microB = periodicValueNoise(u, v, 48, 419);
       const micro = microA * 0.62 + microB * 0.38;
 
-      const vertexProximity = (1 - smoothstep(0.015, 0.11, edge)) * (1 - smoothstep(0.02, 0.14, f3 - f2));
+      const vertexProximity = (1 - smoothstep(0.015, 0.11, edge)) * (1 - smoothstep(0.02, 0.14, d3 - d2));
       const speckNoise = smoothstep(0.76, 0.96, periodicValueNoise(u, v, 36, 521));
       const magPoint = vertexProximity * speckNoise * (bestPore > 0.35 ? 1.0 : 0.35);
       const alphaCh = clamp01(micro * 0.68 + magPoint * 0.95);

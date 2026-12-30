@@ -1,66 +1,19 @@
 import * as THREE from 'three';
-import type { CockpitFreeLook } from '../cockpit/cockpitFreeLook';
-import { resolveDiveBiome, type DiveBiomeId } from '../render/stormDiveBiomes';
-import { AU_TO_U } from '../sim/constants';
+import type { LabEngineHost, Pass15PresetId } from '../lab/labTypes';
+import {
+  BH_SEEDS, BINARY_SEEDS, BIOME_SEEDS, DIVE_SEEDS, LANDMARK_SEEDS, SCALE_SEEDS, STAR_SEEDS,
+  type Coords3,
+} from '../lab/seedBank';
+import type { LandmarkType } from '../shaders/deepSkyLandmarks';
+import { AU_TO_U, CRUISE_MAX, STELLAR_SKIM_RATIO } from '../sim/constants';
 import { getPlanetContactRadius, isGasPlanet } from '../sim/landingPhysics';
-import { generateSystemFromCoords, previewSystemAt } from '../sim/systemGen';
-import type { PlanetBody, ShipState, StarSystem, Vec3d } from '../types/space';
-import type { InputController } from './InputController';
+import type { PlanetBiome, PlanetBody, ShipState, StarSystem, Vec3d } from '../types/space';
 
-export type Pass12PresetId =
-  | 'star-G' | 'star-O' | 'star-M'
-  | 'dive-diamond' | 'dive-lava' | 'dive-iron' | 'dive-mushball'
-  | 'land-day' | 'land-night' | 'bh-dormant' | 'bh-xray' | 'rear-stickers';
-
-export const PASS12_PRESETS: readonly { id: Pass12PresetId; label: string }[] = [
-  { id: 'star-G', label: 'Star G' }, { id: 'star-O', label: 'Star O' }, { id: 'star-M', label: 'Star M' },
-  { id: 'dive-diamond', label: 'Diamond Dive' }, { id: 'dive-lava', label: 'Lava Dive' },
-  { id: 'dive-iron', label: 'Iron Dive' }, { id: 'dive-mushball', label: 'Mushball Dive' },
-  { id: 'land-day', label: 'Land Day' }, { id: 'land-night', label: 'Land Night' },
-  { id: 'bh-dormant', label: 'Dormant BH' }, { id: 'bh-xray', label: 'X-Ray BH' },
-  { id: 'rear-stickers', label: 'Rear Stickers' },
-];
-
-export interface LabEngineHost {
-  getSystem: () => StarSystem;
-  getState: () => ShipState;
-  getSimTime: () => number;
-  getFreeLook: () => CockpitFreeLook;
-  getInput: () => InputController;
-  installCoords: (gx: number, gy: number, gz: number) => StarSystem;
-  syncAfterLabJump: () => void;
-}
+export type { LabEngineHost, Pass15PresetId };
 
 const _wp: Vec3d = { x: 0, y: 0, z: 0 }, _sp: Vec3d = { x: 0, y: 0, z: 0 };
 const _eye = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _origin = new THREE.Vector3(0, 0, 0);
 const _lookMat = new THREE.Matrix4(), _tmpQ = new THREE.Quaternion(), _rearEuler = new THREE.Euler(0, Math.PI, 0, 'YXZ');
-const _cache = new Map<string, [number, number, number]>();
-
-function findBadgeCoords(badge: string): [number, number, number] {
-  const hit = _cache.get(badge); if (hit) return hit;
-  for (let i = 0; i < 6000; i++) {
-    const gx = 10 + (i % 41), gy = -12 + (Math.floor(i / 41) % 25), gz = 4 + Math.floor(i / 1025);
-    if (previewSystemAt(gx, gy, gz).badge === badge) { const c: [number, number, number] = [gx, gy, gz]; _cache.set(badge, c); return c; }
-  }
-  return [14, -3, 8];
-}
-
-function findPlanetCoords(key: string, limit: number, match: (sys: StarSystem, p: PlanetBody) => boolean): { coords: [number, number, number]; planetId: string } {
-  const cached = _cache.get(key);
-  if (cached) {
-    const sys = generateSystemFromCoords(cached[0], cached[1], cached[2]);
-    const hit = sys.planets.find((p) => match(sys, p));
-    if (hit) return { coords: cached, planetId: hit.id };
-  }
-  for (let i = 0; i < limit; i++) {
-    const coords: [number, number, number] = [14 + (i % 29), -6 + Math.floor(i / 29), 8 + (i % 7)];
-    const sys = generateSystemFromCoords(coords[0], coords[1], coords[2]);
-    const hit = sys.planets.find((p) => match(sys, p));
-    if (hit) { _cache.set(key, coords); return { coords, planetId: hit.id }; }
-  }
-  const sys = generateSystemFromCoords(14, -3, 8);
-  return { coords: [14, -3, 8], planetId: (sys.planets.find((p) => !isGasPlanet(p)) ?? sys.planets[0]).id };
-}
 
 function stopShip(host: LabEngineHost, s: ShipState): void {
   const input = host.getInput(); input.setEngineOn(false); input.setThrottle(0);
@@ -96,45 +49,88 @@ function unitStarDir(sys: StarSystem, t: number, p: PlanetBody): [number, number
   return [dx / len, dy / len, dz / len];
 }
 
-function pickStarPreset(host: LabEngineHost, badge: string): string {
-  const [gx, gy, gz] = findBadgeCoords(badge), sys = host.installCoords(gx, gy, gz), s = host.getState();
+function placeAtStar(host: LabEngineHost, coords: Coords3, label: string, skim = false): string {
+  const sys = host.installCoords(coords[0], coords[1], coords[2]), s = host.getState();
   stopShip(host, s);
-  if (sys.stars[0]) {
-    sys.stars[0].getPosition(host.getSimTime(), _sp);
-    // Stay outside LANDING_CAPTURE_RATIO (1.38R) so belly-down capture doesn't snap the star beneath the floor.
-    s.posX = _sp.x; s.posY = _sp.y; s.posZ = _sp.z + sys.stars[0].radius * 1.48;
-    const p = (24 * Math.PI) / 180; orientWithUp(s, 0, Math.sin(p), -Math.cos(p), 0, 1, 0);
+  const st = sys.stars[0];
+  if (st) {
+    st.getPosition(host.getSimTime(), _sp);
+    if (skim) {
+      const r = st.radius * STELLAR_SKIM_RATIO;
+      s.posX = _sp.x; s.posY = _sp.y + r; s.posZ = _sp.z;
+      const pitch = (-2.0 * Math.PI) / 180;
+      orientWithUp(s, 0, Math.sin(pitch), -Math.cos(pitch), 0, 1, 0);
+    } else {
+      // Outside LANDING_CAPTURE_RATIO (1.38R) so belly-down capture doesn't snap the star below floor.
+      s.posX = _sp.x; s.posY = _sp.y; s.posZ = _sp.z + st.radius * 1.48;
+      const pitch = (24 * Math.PI) / 180;
+      orientWithUp(s, 0, Math.sin(pitch), -Math.cos(pitch), 0, 1, 0);
+    }
   }
-  host.syncAfterLabJump(); return `${badge} (${gx},${gy},${gz})`;
+  host.syncAfterLabJump();
+  return `${label} (${coords[0]},${coords[1]},${coords[2]})`;
 }
 
-function pickDivePreset(host: LabEngineHost, biome: DiveBiomeId): string {
-  const { coords, planetId } = findPlanetCoords(`dive:${biome}`, 400, (sys, p) => {
-    const lum = sys.stars[0]?.luminosity ?? 1;
-    const id = resolveDiveBiome(p.kind, p.biome, p.semiMajor / AU_TO_U, lum, p.seed);
-    return id === biome || (biome === 'UHT_IRON' && p.biome === 'gas' && sys.stars.length > 0 && lum >= 0.8);
-  });
-  const sys = host.installCoords(coords[0], coords[1], coords[2]);
+function placeAtBinary(host: LabEngineHost, coords: Coords3, label: string): string {
+  const sys = host.installCoords(coords[0], coords[1], coords[2]), s = host.getState();
+  stopShip(host, s);
+  const sep = sys.stars.length === 2 ? Math.max(sys.stars[0].orbitRadius + sys.stars[0].radius, sys.stars[1].orbitRadius + sys.stars[1].radius) : 120000;
+  s.posX = 0; s.posY = sep * 0.6; s.posZ = sep * 3.1;
+  orientWithUp(s, 0, -0.18, -1, 0, 1, 0);
+  host.syncAfterLabJump();
+  return `BIN ${label} (${coords[0]},${coords[1]},${coords[2]})`;
+}
+
+function placeAtPlanet(host: LabEngineHost, coords: Coords3, planetId: string, label: string, mult = 3.2): string {
+  const sys = host.installCoords(coords[0], coords[1], coords[2]), s = host.getState();
   const p = sys.planets.find((pl) => pl.id === planetId) ?? sys.planets[0];
-  if (biome === 'UHT_IRON') p.semiMajor = 0.025 * AU_TO_U;
+  stopShip(host, s);
+  const [sx, , sz] = unitStarDir(sys, host.getSimTime(), p);
+  const px = sx * 0.65 + 0.55, py = 0.24, pz = sz * 0.65 + 0.45, len = Math.max(1e-4, Math.hypot(px, py, pz));
+  const dist = p.ring ? p.radius * (p.ring.outerScale + 1.8) : p.radius * mult;
+  s.posX = _wp.x + (px / len) * dist; s.posY = _wp.y + (py / len) * dist; s.posZ = _wp.z + (pz / len) * dist;
+  orientWithUp(s, -px / len, -py / len, -pz / len, 0, 1, 0);
+  host.syncAfterLabJump();
+  return `${label} @ ${p.name} (R=${Math.round(p.radius)})`;
+}
+
+function placeAtMoon(host: LabEngineHost, coords: Coords3, planetId: string, moonId: string, label: string): string {
+  const sys = host.installCoords(coords[0], coords[1], coords[2]), s = host.getState();
+  const p = sys.planets.find((pl) => pl.id === planetId) ?? sys.planets[0];
+  const m = p.moons.find((mn) => mn.id === moonId) ?? p.moons[0];
+  stopShip(host, s);
+  if (m) {
+    m.getPosition(host.getSimTime(), _wp);
+    const d = m.radius * 3.8;
+    s.posX = _wp.x + d * 0.72; s.posY = _wp.y + d * 0.22; s.posZ = _wp.z + d * 0.66;
+    orientWithUp(s, -0.72, -0.22, -0.66, 0, 1, 0);
+  }
+  host.syncAfterLabJump();
+  return `${label} @ ${m ? m.name : p.name}`;
+}
+
+function placeAtDive(host: LabEngineHost, biomeKey: string): string {
+  const meta = DIVE_SEEDS[biomeKey] ?? DIVE_SEEDS.GAS_MUSHBALL;
+  const sys = host.installCoords(meta.coords[0], meta.coords[1], meta.coords[2]);
+  const p = sys.planets.find((pl) => pl.id === meta.planetId) ?? sys.planets[0];
+  if (meta.overrideSemiMajorAU !== undefined) p.semiMajor = meta.overrideSemiMajorAU * AU_TO_U;
   const s = host.getState(); stopShip(host, s);
   const [sx, sy, sz] = unitStarDir(sys, host.getSimTime(), p);
   const rx = sx * 0.72, ry = 0.69, rz = sz * 0.72, rl = Math.hypot(rx, ry, rz);
   const nx = rx / rl, ny = ry / rl, nz = rz / rl;
-  const d = isGasPlanet(p) ? p.radius * 1.08 : Math.max(getPlanetContactRadius(p, nx, ny, nz) + 18, p.radius * 1.05);
+  const d = isGasPlanet(p) ? p.radius * 0.45 : Math.max(getPlanetContactRadius(p, nx, ny, nz) + 18, p.radius * 1.05);
   s.posX = _wp.x + nx * d; s.posY = _wp.y + ny * d; s.posZ = _wp.z + nz * d;
   orientTangent(s, nx, ny, nz, sx, sy, sz);
-  host.syncAfterLabJump(); return `${biome} @ ${p.name}`;
+  host.syncAfterLabJump();
+  return `${meta.biome} @ ${p.name}`;
 }
 
-function pickLandPreset(host: LabEngineHost, isDay: boolean): string {
-  const { coords, planetId } = findPlanetCoords('solid', 140, (sys, p) =>
-    sys.stars.length > 0 && (p.biome === 'earthlike' || p.biome === 'desert' || p.biome === 'barren' || p.biome === 'ice'));
-  const sys = host.installCoords(coords[0], coords[1], coords[2]);
-  const p = sys.planets.find((pl) => pl.id === planetId) ?? sys.planets[0], s = host.getState();
-  stopShip(host, s);
+function placeAtLand(host: LabEngineHost, isDay: boolean): string {
+  const seed = BIOME_SEEDS.earthlike;
+  const sys = host.installCoords(seed.coords[0], seed.coords[1], seed.coords[2]);
+  const p = sys.planets.find((pl) => pl.id === seed.planetId) ?? sys.planets.find((pl) => !isGasPlanet(pl)) ?? sys.planets[0];
+  const s = host.getState(); stopShip(host, s);
   const [sx, sy, sz] = unitStarDir(sys, host.getSimTime(), p);
-  // Star sits ~31 deg above (day) or below (night) the flat tangent horizon.
   const ax = Math.abs(sy) < 0.85 ? 0 : 1, ay = Math.abs(sy) < 0.85 ? 1 : 0, dot = ax * sx + ay * sy;
   const px = ax - sx * dot, py = ay - sy * dot, pz = -sz * dot, pl = Math.max(1e-4, Math.hypot(px, py, pz));
   const wS = isDay ? 0.52 : -0.52, wP = Math.sqrt(1 - wS * wS);
@@ -144,34 +140,77 @@ function pickLandPreset(host: LabEngineHost, isDay: boolean): string {
   orientTangent(s, nx, ny, nz, sx, sy, sz);
   s.isLanded = true; s.landedBodyId = p.id; s.surfacePhase = 'surface';
   s.inAtmosphere = p.atmoIntensity > 0.05; s.altToSurface = 0;
-  host.syncAfterLabJump(); return `${isDay ? 'DAY' : 'NIGHT'} @ ${p.name}`;
+  host.syncAfterLabJump();
+  return `${isDay ? 'DAY' : 'NIGHT'} @ ${p.name}`;
 }
 
-export function applyPass12Preset(host: LabEngineHost, id: Pass12PresetId): string {
-  switch (id) {
-    case 'star-G': return pickStarPreset(host, 'G-STAR');
-    case 'star-O': return pickStarPreset(host, 'O-STAR');
-    case 'star-M': return pickStarPreset(host, 'M-STAR');
-    case 'dive-diamond': return pickDivePreset(host, 'ICE_DIAMOND');
-    case 'dive-lava': return pickDivePreset(host, 'LAVA_ROCK');
-    case 'dive-iron': return pickDivePreset(host, 'UHT_IRON');
-    case 'dive-mushball': return pickDivePreset(host, 'GAS_MUSHBALL');
-    case 'land-day': return pickLandPreset(host, true);
-    case 'land-night': return pickLandPreset(host, false);
-    case 'bh-dormant': case 'bh-xray': {
-      const badge = id === 'bh-dormant' ? 'DORMANT BH' : 'X-RAY BH';
-      const [gx, gy, gz] = findBadgeCoords(badge), sys = host.installCoords(gx, gy, gz), s = host.getState();
-      stopShip(host, s);
-      if (sys.blackHole) {
-        const d = sys.blackHole.radius * 8.5; s.posX = 0; s.posY = d * 0.24; s.posZ = d;
-        orientWithUp(s, 0, -0.24, -1, 0, 1, 0);
-      }
-      host.syncAfterLabJump(); return `${badge} (${gx},${gy},${gz})`;
-    }
-    case 'rear-stickers': {
-      stopShip(host, host.getState());
-      const fl = host.getFreeLook(); fl.setLookAngles(Math.PI, 0); fl.quat.setFromEuler(_rearEuler);
-      host.syncAfterLabJump(); return 'REAR STICKERS';
-    }
-  }
+function placeAtOptics(host: LabEngineHost, beta: number): string {
+  const c = STAR_SEEDS.G;
+  host.installCoords(c[0], c[1], c[2]);
+  const s = host.getState(); stopShip(host, s);
+  const spd = (beta / 0.99) * CRUISE_MAX;
+  s.posX = AU_TO_U * 2.2; s.posY = AU_TO_U * 0.25; s.posZ = AU_TO_U * 6.5;
+  orientWithUp(s, 0, 0, -1, 0, 1, 0);
+  const input = host.getInput(); input.setEngineOn(true); input.setThrottle(beta);
+  s.engineOn = true; s.throttle = beta; s.throttleBlend = beta / 0.99;
+  s.velX = 0; s.velY = 0; s.velZ = -spd; s.speed = spd; s.relSpeed = spd; s.targetSpeed = spd; s.beta = beta;
+  host.syncAfterLabJump();
+  return `SR ${beta.toFixed(2)}c`;
 }
+
+function placeAtBh(host: LabEngineHost, coords: Coords3, label: string): string {
+  const sys = host.installCoords(coords[0], coords[1], coords[2]), s = host.getState();
+  stopShip(host, s);
+  if (sys.blackHole) {
+    const d = sys.blackHole.radius * 8.5;
+    s.posX = 0; s.posY = d * 0.24; s.posZ = d;
+    orientWithUp(s, 0, -0.24, -1, 0, 1, 0);
+  }
+  host.syncAfterLabJump();
+  return `${label} (${coords[0]},${coords[1]},${coords[2]})`;
+}
+
+function placeAtLandmark(host: LabEngineHost, type: LandmarkType): string {
+  const c = LANDMARK_SEEDS[type];
+  host.installCoords(c[0], c[1], c[2]);
+  const s = host.getState(); stopShip(host, s);
+  host.syncAfterLabJump();
+  return `${type} (${c[0]},${c[1]},${c[2]})`;
+}
+
+export function applyPass15Preset(host: LabEngineHost, id: Pass15PresetId): string {
+  if (id === 'star-skim') return placeAtStar(host, STAR_SEEDS.G, '1.001R SKIM', true);
+  if (id === 'star-giant') return placeAtStar(host, STAR_SEEDS.giant, 'GIANT');
+  if (id.startsWith('star-')) {
+    const cls = id.slice(5) as 'O' | 'B' | 'A' | 'F' | 'G' | 'K' | 'M';
+    return placeAtStar(host, STAR_SEEDS[cls], `${cls}-STAR`);
+  }
+  if (id.startsWith('bin-')) {
+    const pair = id.slice(4) as 'BK' | 'AM' | 'OG' | 'FK';
+    return placeAtBinary(host, BINARY_SEEDS[pair], pair);
+  }
+  if (id.startsWith('biome-')) {
+    const b = id.slice(6) as PlanetBiome;
+    return placeAtPlanet(host, BIOME_SEEDS[b].coords, BIOME_SEEDS[b].planetId, b.toUpperCase());
+  }
+  if (id === 'rocky-large') return placeAtPlanet(host, SCALE_SEEDS.rockyLarge.coords, SCALE_SEEDS.rockyLarge.planetId, 'LARGE ROCKY', 2.8);
+  if (id === 'rocky-small') return placeAtPlanet(host, SCALE_SEEDS.rockySmall.coords, SCALE_SEEDS.rockySmall.planetId, 'SMALL ROCKY', 3.4);
+  if (id === 'ringed-giant') return placeAtPlanet(host, SCALE_SEEDS.ringedGiant.coords, SCALE_SEEDS.ringedGiant.planetId, 'RINGED GIANT');
+  if (id === 'moon-large') return placeAtMoon(host, SCALE_SEEDS.moonLarge.coords, SCALE_SEEDS.moonLarge.planetId, SCALE_SEEDS.moonLarge.moonId, 'LARGE MOON');
+  if (id === 'moon-small') return placeAtMoon(host, SCALE_SEEDS.moonSmall.coords, SCALE_SEEDS.moonSmall.planetId, SCALE_SEEDS.moonSmall.moonId, 'SMALL MOON');
+  if (id === 'land-day') return placeAtLand(host, true);
+  if (id === 'land-night') return placeAtLand(host, false);
+  if (id.startsWith('dive-')) return placeAtDive(host, id.slice(5));
+  if (id === 'opt-009c') return placeAtOptics(host, 0.09);
+  if (id === 'opt-020c') return placeAtOptics(host, 0.20);
+  if (id === 'opt-095c') return placeAtOptics(host, 0.95);
+  if (id === 'bh-dormant') return placeAtBh(host, BH_SEEDS.dormant, 'DORMANT BH');
+  if (id === 'bh-xray') return placeAtBh(host, BH_SEEDS.xray, 'X-RAY BH');
+  if (id.startsWith('lm-')) return placeAtLandmark(host, id.slice(3) as LandmarkType);
+  stopShip(host, host.getState());
+  const fl = host.getFreeLook(); fl.setLookAngles(Math.PI, 0); fl.quat.setFromEuler(_rearEuler);
+  host.syncAfterLabJump();
+  return 'REAR STICKERS';
+}
+
+export const applyPass12Preset = applyPass15Preset;

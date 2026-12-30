@@ -90,7 +90,7 @@ export class BodyEnv {
 
     this.nearestBody = nearest;
     const altClamped = Math.max(0, bestAlt);
-    evalSurfacePhase(nearest.kind, nearest.biome, altClamped, nearest.radius, this.phase);
+    evalSurfacePhase(nearest.kind, nearest.biome, bestAlt, nearest.radius, this.phase);
 
     const invD = 1 / Math.max(1e-4, bestDist);
     this.upDir.set((camX - bestBx) * invD, (camY - bestBy) * invD, (camZ - bestBz) * invD);

@@ -12,7 +12,7 @@ const FLASH_SLOTS = 4;
 const PRECIP_COUNT = 220;
 const BOX_SIZE = 44;
 const BOX_HALF = BOX_SIZE * 0.5;
-const CORE_CULL_DEPTH = 0.74;
+const CORE_CULL_DEPTH = 0.82;
 
 const smooth01 = (a: number, b: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - a) / Math.max(1e-5, b - a)));

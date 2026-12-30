@@ -1,3 +1,4 @@
+import { GAS_DIVE_FLOOR_RATIO } from './constants';
 import { smoothstep } from './math';
 import type { PlanetBiome, PlanetKind, SurfacePhase } from '../types/space';
 
@@ -30,13 +31,13 @@ export function evalSurfacePhase(
   out: PhaseResult
 ): PhaseResult {
   const safeR = Math.max(1, Number.isFinite(radius) ? radius : 1);
-  const safeAlt = Number.isFinite(alt) ? Math.max(0, alt) : safeR;
-  const ratio = Math.max(0, safeAlt / safeR);
+  const rawAlt = Number.isFinite(alt) ? alt : safeR;
   const isGasDive = biome === 'gas' || biome === 'icegiant' || kind === 'gas';
   out.isGasDive = isGasDive;
 
   if (isGasDive) {
-    if (ratio >= 0.85) {
+    const distRatio = Math.max(GAS_DIVE_FLOOR_RATIO, 1 + rawAlt / safeR);
+    if (distRatio >= 1.15) {
       out.phase = 'orbit';
       out.depth01 = 0;
       out.atmo01 = 0;
@@ -45,22 +46,25 @@ export function evalSurfacePhase(
       return out;
     }
 
-    if (ratio >= 0.55) {
+    if (distRatio >= 0.90) {
       out.phase = 'entry';
-    } else if (ratio >= 0.3) {
+    } else if (distRatio >= 0.62) {
       out.phase = 'upperAtmo';
-    } else if (ratio >= 0.1) {
+    } else if (distRatio >= 0.22) {
       out.phase = 'stormDeck';
     } else {
       out.phase = 'deepCore';
     }
 
-    out.depth01 = 1 - smoothstep(0.0, 0.85, ratio);
-    out.atmo01 = 1 - smoothstep(0.3, 0.85, ratio);
-    out.storm01 = 1 - smoothstep(0.1, 0.34, ratio);
-    out.core01 = 1 - smoothstep(0.02, 0.12, ratio);
+    out.depth01 = 1 - smoothstep(GAS_DIVE_FLOOR_RATIO, 1.15, distRatio);
+    out.atmo01 = 1 - smoothstep(0.65, 1.15, distRatio);
+    out.storm01 = 1 - smoothstep(0.28, 0.72, distRatio);
+    out.core01 = 1 - smoothstep(GAS_DIVE_FLOOR_RATIO, 0.24, distRatio);
     return out;
   }
+
+  const safeAlt = Math.max(0, rawAlt);
+  const ratio = Math.max(0, safeAlt / safeR);
 
   if (ratio >= 0.7) {
     out.phase = 'orbit';

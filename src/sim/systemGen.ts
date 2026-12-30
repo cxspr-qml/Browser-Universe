@@ -60,7 +60,8 @@ function makePlanet(
   const moonCount = rng() < mProb ? mBase + Math.floor(rng() * mSpan) : 0, moons: MoonBody[] = [];
   const baseMoonOrbit = ring ? radius * (ring.outerScale + 0.55) : radius * 2.8;
   for (let m = 0; m < moonCount; m++) {
-    const mR = isGiant ? 34 + rng() * 51 : 25 + rng() * 27;
+    const rawMR = rng() < 0.35 ? 74 + rng() * 68 : 17 + rng() * 23;
+    const mR = isGiant ? rawMR : Math.min(rawMR, radius * 0.35);
     const mOrbit = baseMoonOrbit + m * radius * (1.15 + rng() * 0.45) + rng() * radius * 0.4;
     const mTheta = rng() * Math.PI * 2, mOmega = 0.0025 / Math.pow(mOrbit / 320, 1.5), mInc = (rng() - 0.5) * 0.22;
     moons.push({
@@ -190,6 +191,30 @@ export function generateSystem(seed: number, typeOverride?: SystemArchetype): St
       meanAnomaly0: i === 0 ? 0.18 + rng() * 0.4 : rng() * Math.PI * 2, omega: computeOrbitalOmega(semiMajor, massScale),
     }, minSemiMajorBase, massScale, rng);
   });
+  for (let i = 1; i < planets.length; i++) {
+    const prev = planets[i - 1], curr = planets[i];
+    const clearOf = (pl: PlanetBody): number => {
+      const mOut = pl.moons.length ? pl.moons[pl.moons.length - 1].orbitRadius + pl.moons[pl.moons.length - 1].radius : 0;
+      return Math.max(pl.radius * 1.5, pl.ring ? pl.radius * pl.ring.outerScale : 0, mOut);
+    };
+    const minA = (prev.semiMajor * (1 + prev.eccentricity) + clearOf(prev) + clearOf(curr)) / Math.max(0.5, 1 - curr.eccentricity);
+    if (curr.semiMajor < minA) {
+      curr.semiMajor = minA; curr.omega = computeOrbitalOmega(minA, massScale);
+      curr.soiRadius = Math.max(SOI_RADIUS_MULT * curr.radius, SOI_ORBIT_MULT * minA);
+      const el: KeplerElements = {
+        semiMajor: minA, eccentricity: curr.eccentricity, inclination: curr.inclination,
+        ascNode: curr.ascNode, argPeriapsis: curr.argPeriapsis, meanAnomaly0: curr.meanAnomaly0, omega: curr.omega,
+      };
+      const parentPos = (t: number, out: Vec3d): Vec3d => evalKeplerOrbit(el, t, out);
+      const parentVel = (t: number, out: Vec3d): Vec3d => evalKeplerVelocity(el, t, out);
+      curr.getPosition = parentPos; curr.getVelocity = parentVel;
+      for (const m of curr.moons) {
+        const { orbitRadius, theta0, omega, inclination } = m;
+        m.getPosition = (t, out) => { parentPos(t, _mPPos); evalCircularOrbit(orbitRadius, theta0, omega, inclination, 0, t, _mLPos); out.x = _mPPos.x + _mLPos.x; out.y = _mPPos.y + _mLPos.y; out.z = _mPPos.z + _mLPos.z; return out; };
+        m.getVelocity = (t, out) => { parentVel(t, _mPVel); evalCircularVelocity(orbitRadius, theta0, omega, inclination, 0, t, _mLVel); out.x = _mPVel.x + _mLVel.x; out.y = _mPVel.y + _mLVel.y; out.z = _mPVel.z + _mLVel.z; return out; };
+      }
+    }
+  }
 
   const { hero, freeVista } = pickSpawnHero(planets, clamp(1.37 * hzScale * 0.85, minClearanceAU, 2.5), rng);
   const sideSign = rng() < 0.5 ? -1 : 1, sideRad = ((14 + rng() * 22) * Math.PI) / 180;

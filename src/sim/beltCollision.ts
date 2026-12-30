@@ -19,7 +19,7 @@ export interface BeltQuerySource {
   scales: Float32Array;
 }
 
-const BROADPHASE_MAX_ROCK_R = 160;
+const BROADPHASE_MAX_ROCK_R = 40;
 
 // Matches FrostBelt's world rotation (bx*cs - bz*sn, by, bx*sn + bz*cs) using inverse spin
 // in belt-local space so collision checks allocate zero objects per frame.

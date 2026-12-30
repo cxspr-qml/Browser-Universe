@@ -143,7 +143,7 @@ test('co-moving SOI applies exact analytic frame displacement across inner, mid,
 test('ship-only gravity accelerates ship while leaving stars and planets strictly analytic over 600s', () => {
   const sys = generateSystemFromCoords(14, -3, 8, 'single');
   const star = sys.stars[0]; const pl = sys.planets[0];
-  const barrierR = star.radius * 1.08;
+  const barrierR = star.radius * 1.001;
   const state = createShipStateForSystem(sys);
   const plPosBefore: Vec3d = { x: 0, y: 0, z: 0 };
   pl.getPosition(600, plPosBefore);
@@ -183,7 +183,7 @@ test('black hole updates starLightDir toward origin and zero-distance heat push 
   stepFlightPhysics(starState, IDLE_INPUT, starSys, 0, 0.016);
   assert.equal(starState.cushionActive, true);
   assert.ok(Number.isFinite(starState.posX) && Number.isFinite(starState.posY) && Number.isFinite(starState.posZ));
-  assertClose(Math.hypot(starState.posX, starState.posY, starState.posZ), star.radius * 1.08, 1e-3);
+  assertClose(Math.hypot(starState.posX, starState.posY, starState.posZ), star.radius * 1.001, 1e-3);
 });
 
 for (const baseFov of [60, 68]) {

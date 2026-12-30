@@ -15,9 +15,9 @@ export interface CompressedPoint {
  * Logarithmic C1 radial compression preserving exact angular diameter 2*asin(R/d).
  * For r <= HORIZON_D0 (8000): identity (scale = 1, zero premature shrinkage).
  * For r > HORIZON_D0: rc = D0 + L * log1p((r - D0) / L), uniform scale s = rc / r,
- * so (R * s) / rc === R / r identically even at close stellar hover (d = 1.05 * R).
- * Even at R = 120,000 u and d = 1.05 * R, near limb rc - R*s >= 1,740 u (>> SPACE_NEAR = 4)
- * and far limb rc + R*s <= 71,500 u (<< SPACE_FAR = 100,000).
+ * so (R * s) / rc === R / r identically even at close stellar hover (d = 1.001 * R).
+ * Even at R = 120,000 u and d = 1.001 * R, near limb rc - R*s >= 36 u (>> SPACE_NEAR = 1.2)
+ * and far limb rc + R*s <= 72,100 u (<< SPACE_FAR = 100,000).
  */
 export function compressDistance(r: number): number {
   if (!Number.isFinite(r) || r <= 0) return 0;

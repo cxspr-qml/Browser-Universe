@@ -51,7 +51,7 @@ export class FrostBelt implements BeltQuerySource {
       this.positions[i * 3] = Math.cos(a) * r;
       this.positions[i * 3 + 1] = (rng() - 0.5) * def.thickness;
       this.positions[i * 3 + 2] = Math.sin(a) * r;
-      this.scales[i] = 40 + rng() * 110;
+      this.scales[i] = 6 + rng() * 22;
       euler.set(rng() * 6.2, rng() * 6.2, rng() * 6.2);
       this.tmpQuat.setFromEuler(euler);
       this.quats[i * 4] = this.tmpQuat.x;

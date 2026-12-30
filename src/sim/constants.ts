@@ -39,7 +39,7 @@ export const SOI_BLEND_INNER = 0.75;
 export const HORIZON_D0 = 8000;
 export const HORIZON_L = 12000;
 
-export const SPACE_NEAR = 4;
+export const SPACE_NEAR = 1.2;
 export const SPACE_FAR = 100000;
 export const COCKPIT_NEAR = 0.08;
 export const COCKPIT_FAR = 12;
@@ -102,6 +102,6 @@ export const GRAV_STAR_K = 0.22;
 export const LANDING_BRAKE_RATIO = 0.18;
 export const LANDING_TOUCHDOWN_V_U = 4.0;
 export const LANDING_BRAKE_RATE = 7.0;
-export const STELLAR_SKIM_RATIO = 1.08;
+export const STELLAR_SKIM_RATIO = 1.001;
 export const STELLAR_SKIM_CUSHION_H = 0.22;
 

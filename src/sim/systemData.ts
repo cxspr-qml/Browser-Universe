@@ -96,5 +96,8 @@ export function pickBiome(aAU: number, hzIn: number, hzOut: number, frostAU: num
   return r < 0.46 ? 'gas' : r < 0.74 ? 'icegiant' : 'ice';
 }
 
-export const pickPlanetRadius = (b: PlanetBiome, rng: () => number): number =>
-  b === 'gas' ? 820 + rng() * 580 : b === 'icegiant' ? 600 + rng() * 450 : b === 'ice' ? 240 + rng() * 140 : 140 + rng() * 100;
+export function pickPlanetRadius(b: PlanetBiome, rng: () => number): number {
+  if (b === 'gas') return 2600 + rng() * 1600;
+  if (b === 'icegiant') return 1600 + rng() * 1000;
+  return rng() < 0.65 ? 680 + rng() * 385 : 116 + rng() * 93;
+}

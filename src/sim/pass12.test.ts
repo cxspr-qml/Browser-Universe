@@ -9,7 +9,7 @@ import { alignBellyDown, extractForwardFromQuat, isGasPlanet } from './landingPh
 import {
   SKIM_MAX_BANK_RAD, SKIM_PITCH_MAX_RAD, SKIM_PITCH_MIN_RAD,
   applyLocalTangentYawPitch, applyTangentBank, buildTangentFrame,
-  computeStellarApproachMaxSpeed, computeSurfaceLeadGain,
+  clampInwardStellarVel, computeStellarApproachMaxSpeed, computeSurfaceLeadGain,
 } from './landingTangent';
 import { generateSystem, generateSystemFromCoords, hashCoords } from './systemGen';
 
@@ -133,13 +133,16 @@ test('inward stellar approach clamp throttles radial dive while preserving tange
   const st = sys.stars[0];
   const s = createShipStateForSystem(sys);
   const h = 0.05;
+  const vTest: Vec3d = { x: -50000, y: 8000, z: 0 };
+  clampInwardStellarVel(vTest, st.radius * (1 + h), 0, 0, st.radius, 40);
+  const maxIn = computeStellarApproachMaxSpeed(st.radius, h);
+  assert.ok(-vTest.x <= maxIn + 1e-3, `inward speed ${-vTest.x} exceeded clamp ${maxIn}`);
+  assert.ok(vTest.y > 7900, `tangential strafe should remain un-clamped, got ${vTest.y}`);
+
   s.posX = st.radius * (1 + h); s.posY = 0; s.posZ = 0;
-  s.velX = -50000; s.velY = 8000; s.velZ = 0;
+  s.velX = -5000; s.velY = 8000; s.velZ = 0;
   const idle: ControlInput = { stickX: 0, stickY: 0, engineOn: false, throttle: 0, surgeTrigger: false };
   stepFlightPhysics(s, idle, sys, 0, 0.016);
-  const maxIn = computeStellarApproachMaxSpeed(st.radius, h);
-  assert.ok(-s.velX <= maxIn + 1e-3, `inward speed ${-s.velX} exceeded clamp ${maxIn}`);
-  assert.ok(s.velY > 7900, `tangential strafe should remain un-clamped, got ${s.velY}`);
   assert.ok(s.starHeat > 0, 'thermal glow expected below h=0.15');
 
   // Outbound surge bypasses the ~700 u/s stellar clamp immediately and climbs over surge ticks.

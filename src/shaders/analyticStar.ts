@@ -81,8 +81,10 @@ void main() {
   highp float cellMod = mix(0.54, 1.28, heat);
   highp vec3 hdr = plasma * cellMod * spotAtten * limb * uHdrGain;
 
-  // Close-range Type-II spicule streaks & chromospheric limb Fresnel (d < 1.3 * R_star).
+  // Close-range Type-II spicule streaks & chromospheric limb Fresnel (d < 1.3 * R_star),
+  // tapered below h/R = 0.05 so 1.001R skimming stays a clean boiling plain without rim spikes.
   highp float closeFactor = 1.0 - smoothstep(0.0, 0.30, uStarHR);
+  highp float skimCalm = smoothstep(0.0015, 0.05, uStarHR);
   highp vec3 rayPerp = d - uStarToCam * cosTheta;
   highp float rpLen = max(1e-5, length(rayPerp));
   highp vec2 rimDir = vec2(dot(rayPerp, uTanX), dot(rayPerp, uTanY)) / rpLen;
@@ -91,16 +93,16 @@ void main() {
   highp float spicule = pow(max(0.0, spN1 * 0.55 + spN2 * 0.45), 2.4);
 
   // Inner grazing chromosphere boost.
-  hdr += uCoronaColor * rim * (uRimStrength * 2.1 + closeFactor * (1.2 + 2.4 * spicule));
+  hdr += uCoronaColor * rim * (uRimStrength * 2.1 + closeFactor * (0.45 + 0.75 * skimCalm + 2.4 * spicule * skimCalm));
 
   // Outer spicule crown jets just past the geometric limb (zero discard, zero spikes at close range).
   highp float angLimb = acos(clamp(cosLimb, -1.0, 1.0));
   highp float angRay = acos(clamp(cosTheta, -1.0, 1.0));
   highp float outAngle = max(0.0, angLimb - angRay);
-  highp float jetReach = (0.014 + 0.048 * spicule) * max(0.18, sinLimb) * (0.35 + 1.65 * closeFactor);
+  highp float jetReach = (0.014 + 0.048 * spicule) * max(0.18, sinLimb) * (0.35 + 1.65 * closeFactor * skimCalm);
   highp float jetFade = (1.0 - smoothstep(0.0, max(1e-4, jetReach), outAngle)) * (1.0 - discAlpha);
   jetFade *= jetFade;
-  highp float haloAlpha = jetFade * (0.28 + 0.72 * spicule) * (0.35 + 0.65 * closeFactor);
+  highp float haloAlpha = jetFade * (0.28 + 0.72 * spicule) * (0.35 + 0.65 * closeFactor * skimCalm);
 
   // Farther diffraction shimmer stays suppressed at close range.
   highp float spikeFade = smoothstep(0.35, 1.4, uStarHR);

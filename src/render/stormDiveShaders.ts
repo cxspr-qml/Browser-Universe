@@ -34,7 +34,7 @@ void main() {
   float mu = ld.y;
   float z = clamp(uDepth, 0.0, 1.0);
   float drift = uTime * 0.11;
-  float diveY = z * 3.8;
+  float diveY = z * 8.5;
   vec2 uv = ld.xz * 2.1;
 
   // 2-octave warped cloud strata scrolling upward as the ship descends.
@@ -54,7 +54,7 @@ void main() {
   vec3 upperDeck = uUpperCol * (0.52 + 0.78 * strata) * sunLit + mix(vec3(1.0, 0.92, 0.80), uUpperCol, 0.4) * mie * trans;
   vec3 stormDeck = uStormCol * (0.28 + 0.92 * strata);
   float wStorm = smoothstep(0.16, 0.44, z);
-  float wAbyss = smoothstep(0.46, 0.82, z);
+  float wAbyss = smoothstep(0.28, 0.56, z);
   vec3 deckCol = mix(upperDeck, stormDeck, wStorm);
   vec3 col = mix(deckCol * (0.18 + 0.82 * trans), uAbyssCol * (0.65 + 0.7 * strata), wAbyss);
 
@@ -166,7 +166,7 @@ varying vec2 vUv;
 varying float vRipple;
 void main() {
   vUv = uv;
-  float rise = smoothstep(0.74, 1.0, uDepth);
+  float rise = smoothstep(0.82, 1.0, uDepth);
   float capDist = mix(32.0, 9.5, rise);
   float domeR = 48.0;
   float rad = length(position.xz);
@@ -223,6 +223,6 @@ void main() {
   col += uBoltCol * uLightning * fres * 0.18;
 
   float dither = (ign(gl_FragCoord.xy) - 0.5) / 255.0;
-  float alpha = smoothstep(0.74, 0.88, uDepth);
+  float alpha = smoothstep(0.82, 0.92, uDepth);
   gl_FragColor = vec4(max(vec3(0.0), col + dither), alpha);
 }`;

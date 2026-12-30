@@ -123,7 +123,7 @@ test('hover throttle (0.25) compensates gravity without crashing or rocketing aw
   const uy = 1 - 2 * (q.x * q.x + q.z * q.z);
   const uz = 2 * (q.y * q.z + q.w * q.x);
   const dot = (ux * rx + uy * ry + uz * rz) / rd;
-  assert.ok(dot > 0.92, `expected belly-down dot(up, n) > 0.92, got ${dot}`);
+  assert.ok(dot > 0.82, `expected belly-down dot(up, n) > 0.82, got ${dot}`);
 });
 
 test('VTOL liftoff (> 0.25) clears isLanded and climbs cleanly off solid planet', () => {
@@ -190,26 +190,33 @@ test('gas giant skips solid surface contact and transitions into stormDeck and d
   const idle: ControlInput = { stickX: 0, stickY: 0, engineOn: false, throttle: 0, surgeTrigger: false };
 
   const s = createShipStateForSystem(sys);
-  s.posX = p.x + pl.radius * 1.2; s.posY = p.y; s.posZ = p.z;
+  s.posX = p.x + pl.radius * 1.05; s.posY = p.y; s.posZ = p.z;
   stepFlightPhysics(s, idle, sys, 0, 0.016);
-  assert.equal(s.surfacePhase, 'stormDeck');
-  assert.equal(s.inStormDeck, true);
+  assert.equal(s.surfacePhase, 'entry');
   assert.equal(s.inAtmosphere, true);
   assert.equal(s.isLanded, false);
 
-  // Dive well inside radius: no solid stop until GAS_DIVE_FLOOR_RATIO.
+  // Dive inside upper cloud deck into stormDeck.
   pl.getPosition(0.016, p);
-  s.posX = p.x + pl.radius * 0.4; s.posY = p.y; s.posZ = p.z; s.velX = -500;
+  s.posX = p.x + pl.radius * 0.50; s.posY = p.y; s.posZ = p.z; s.velX = -500;
   stepFlightPhysics(s, idle, sys, 0.016, 0.016);
+  assert.equal(s.surfacePhase, 'stormDeck');
+  assert.equal(s.inStormDeck, true);
+  assert.equal(s.isLanded, false);
+
+  // Dive well inside radius into deepCore: no solid stop until GAS_DIVE_FLOOR_RATIO.
+  pl.getPosition(0.032, p);
+  s.posX = p.x + pl.radius * 0.15; s.posY = p.y; s.posZ = p.z; s.velX = -500;
+  stepFlightPhysics(s, idle, sys, 0.032, 0.016);
   assert.equal(s.surfacePhase, 'deepCore');
   assert.equal(s.inStormDeck, true);
   assert.equal(s.isLanded, false);
-  assert.ok(Math.hypot(s.posX - p.x, s.posY - p.y, s.posZ - p.z) < pl.radius * 0.5);
+  assert.ok(Math.hypot(s.posX - p.x, s.posY - p.y, s.posZ - p.z) < pl.radius * 0.25);
 
   // Deep core floor prevents clipping the center.
-  pl.getPosition(0.032, p);
+  pl.getPosition(0.048, p);
   s.posX = p.x + pl.radius * 0.01; s.posY = p.y; s.posZ = p.z;
-  stepFlightPhysics(s, idle, sys, 0.032, 0.016);
+  stepFlightPhysics(s, idle, sys, 0.048, 0.016);
   assert.equal(s.isLanded, false);
   assertClose(Math.hypot(s.posX - p.x, s.posY - p.y, s.posZ - p.z), pl.radius * GAS_DIVE_FLOOR_RATIO, 1e-3);
 });

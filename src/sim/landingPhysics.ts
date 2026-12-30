@@ -233,7 +233,7 @@ export function updateSurfacePhaseState(state: ShipState, cand: LandingCandidate
   state.altToSurface = Number.isFinite(nearestSurf) ? Math.max(0, nearestSurf) : 0;
   if (cand.kind === 'planet' && cand.planet) {
     const d = Math.hypot(state.posX - cand.cx, state.posY - cand.cy, state.posZ - cand.cz);
-    const pAlt = Math.max(0, d - (cand.isGas ? cand.radius : cand.surfR));
+    const pAlt = cand.isGas ? d - cand.radius : Math.max(0, d - cand.surfR);
     evalSurfacePhase(cand.planet.kind, cand.planet.biome, pAlt, cand.planet.radius, _phase);
     state.surfacePhase = _phase.phase;
     state.inAtmosphere = _phase.atmo01 > 0.01;

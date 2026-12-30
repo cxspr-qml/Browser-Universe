@@ -88,7 +88,7 @@ test('speed-sensitive flyby deflection: 3*v_esc < 10 deg vs 0.5*v_esc > 90 deg',
   const fast = runFlyby(3.0);
   const slow = runFlyby(0.5);
   assert.ok(fast.deg < 10 && fast.rRatio > 2.5, `expected 3*v_esc slight deflection & escape, got deg=${fast.deg.toFixed(2)} r/R=${fast.rRatio.toFixed(2)}`);
-  assert.ok(slow.rRatio <= STELLAR_SKIM_RATIO + 0.02, `expected 0.5*v_esc capture onto 1.08R, got r/R=${slow.rRatio.toFixed(2)}`);
+  assert.ok(slow.rRatio <= STELLAR_SKIM_RATIO + 0.02, `expected 0.5*v_esc capture onto 1.001R, got r/R=${slow.rRatio.toFixed(2)}`);
 });
 
 test('high throttle and surge cleanly escape planet and star gravity wells', () => {
@@ -131,7 +131,7 @@ test('gas giant drift infall accelerates straight into dive floor without landin
   assert.ok(rFinal < gas.radius * 1.2, `expected gas giant dive infall, r=${rFinal} vs R=${gas.radius}`);
 });
 
-test('swept 1.08R star barrier prevents 0.99c tunneling and biases pitch toward limb depression', () => {
+test('swept 1.001R star barrier prevents 0.99c tunneling and biases pitch toward limb depression', () => {
   const sys = generateSystemFromCoords(14, -3, 8, 'single');
   const star = sys.stars[0];
   const s = createShipStateForSystem(sys);
@@ -145,5 +145,5 @@ test('swept 1.08R star barrier prevents 0.99c tunneling and biases pitch toward 
   assert.equal(s.isLanded, false);
   assert.ok(s.velZ >= -1e-2, `inward radial velocity must be stripped, got velZ=${s.velZ}`);
   const limbDeg = (evalLimbDepressionRad(STELLAR_SKIM_RATIO - 1) * 180) / Math.PI;
-  assert.ok(limbDeg < -21.5 && limbDeg > -23.0, `expected ~-22.2 deg limb depression at 1.08R, got ${limbDeg.toFixed(2)}`);
+  assert.ok(limbDeg < -2.3 && limbDeg > -2.8, `expected ~-2.56 deg limb depression at 1.001R, got ${limbDeg.toFixed(2)}`);
 });

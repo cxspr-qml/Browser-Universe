@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export const HUMANOID_WIRE_COUNT = 27;
+export const HUMANOID_PART_COUNT = 12;
 
 /**
  * Canonical 3 ft (0.915 m) humanoid joint anchors in body space (+Y up, +Z forward).
  * Values represent the +X side; mirror X by -1 for the left limb.
+ * uPartMats[12]: 0=torso/collar/heart/pelvis/spine/canisters/hoses, 1=head/brain/dome,
+ * 2/3=L/R upper arm, 4/5=L/R forearm, 6/7=L/R palm+fingers, 8/9=L/R thigh, 10/11=L/R shin+boot.
  */
 export const HUMANOID_JOINTS = {
   shoulder: [0.115, 0.536, 0.005] as readonly [number, number, number],
@@ -120,10 +123,21 @@ export class HumanoidPartBuilder {
     mat: HumanoidMaterialSpec,
     partId: number,
     matrix?: THREE.Matrix4,
+    ao = 1.0,
   ): void {
     const work = geo.index ? geo.toNonIndexed() : geo;
     if (work !== geo) {
       geo.dispose();
+    }
+
+    // Preserve vertex cavity AO baked into `color` by humanoidSculpt before stripping.
+    const aoAttr = work.getAttribute('color');
+    let vertAo: Float32Array | null = null;
+    if (aoAttr) {
+      vertAo = new Float32Array(aoAttr.count);
+      for (let i = 0; i < aoAttr.count; i++) {
+        vertAo[i] = Math.max(0.25, Math.min(1.15, aoAttr.getX(i)));
+      }
     }
 
     for (let i = 0; i < STRIP_ATTRS.length; i++) {
@@ -155,11 +169,13 @@ export class HumanoidPartBuilder {
     const colors = new Float32Array(count * 3);
     const props = new Float32Array(count * 4);
     const [pm, pr, pe, pid] = buildMatProps(mat, partId);
+    const clampedAo = Math.max(0.25, Math.min(1.15, ao));
     for (let i = 0; i < count; i++) {
+      const k = vertAo ? vertAo[i] * clampedAo : clampedAo;
       const o3 = i * 3;
-      colors[o3] = mat.r;
-      colors[o3 + 1] = mat.g;
-      colors[o3 + 2] = mat.b;
+      colors[o3] = Math.min(1.0, mat.r * k);
+      colors[o3 + 1] = Math.min(1.0, mat.g * k);
+      colors[o3 + 2] = Math.min(1.0, mat.b * k);
       const o4 = i * 4;
       props[o4] = pm;
       props[o4 + 1] = pr;

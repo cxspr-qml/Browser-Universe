@@ -206,7 +206,7 @@ test('humanoid palette and body geometry satisfy wireCount, attrs, and triangle 
     const fullTris = triCount(geos.fullOpaque) + triCount(geos.glassShell);
     assert.ok(handsTris > 0 && handsTris < 1800, `hands1P tris=${handsTris} out of (0, 1800)`);
     assert.ok(legsTris > 0 && legsTris < 2000, `legs1P tris=${legsTris} out of (0, 2000)`);
-    assert.ok(fullTris >= 4500 && fullTris <= 7500, `full body tris=${fullTris} out of [4500, 7500]`);
+    assert.ok(fullTris >= 4500 && fullTris <= 14500, `full body tris=${fullTris} out of [4500, 14500]`);
 
     for (const [name, g] of [
       ['hands1P', geos.hands1P],

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { applyAtlasUv, createAetherGlassMaterial } from './aetherMaterials';
+import { createAetherGlassMaterial } from './aetherMaterials';
+import { createBellyIrisHatch } from './bellyIrisHatch';
 import { MAT_MODE_EMISSIVE, MAT_MODE_ISO, MAT_MODE_LINEAR, MAT_MODE_RADIAL, UberBatchBuilder } from './aetherUberMerge';
 
 const PI = Math.PI, CY = 0.22, E = 2.25;
@@ -96,15 +97,6 @@ function buildGlassShell(prof: THREE.Vector3[]): THREE.BufferGeometry {
   return merged;
 }
 
-function createIrisDiscMat(atlasTex: THREE.CanvasTexture): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: { uAtlas: { value: atlasTex } },
-    vertexShader: `precision highp float; varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `precision highp float; uniform sampler2D uAtlas; varying vec2 vUv; void main(){ vec3 c = texture2D(uAtlas, vUv).rgb; float lum = dot(c, vec3(0.3, 0.55, 0.15)); gl_FragColor = vec4(c * (0.95 + 0.35 * smoothstep(0.62, 0.96, lum)), 1.0); }`,
-    side: THREE.FrontSide,
-  });
-}
-
 export function buildAetherHull(
   studioMat: THREE.ShaderMaterial,
   atlasTex: THREE.CanvasTexture,
@@ -152,7 +144,8 @@ export function buildAetherHull(
   for (const [r, t] of [[0.3, 0.016], [0.36, 0.009]] as const) ub.add(new THREE.TorusGeometry(r, t, 8, 40).rotateX(PI * 0.5).translate(0, -0.915, 0), CHROME, 1.0, 0.08, MAT_MODE_RADIAL, 1.0);
   // Belly_Iris_Hatch structural flanges, gasket, bolts
   const flPts = [[0.242, -0.009], [0.242, -0.0015], [0.246, 0], [0.258, 0], [0.261, -0.0028], [0.281, -0.0028], [0.285, -0.0004], [0.29, -0.0004], [0.296, -0.0055], [0.296, -0.0095], [0.242, -0.0095]].map((q) => new THREE.Vector2(q[0], q[1]));
-  ub.add(new THREE.CylinderGeometry(0.29, 0.29, 0.026, 48).translate(0, -0.966, 0), DARK_TI, 0.85, 0.36, MAT_MODE_RADIAL, 0.82);
+  ub.add(new THREE.CylinderGeometry(0.29, 0.29, 0.029, 48, 1, true).translate(0, -0.9655, 0), DARK_TI, 0.85, 0.36, MAT_MODE_RADIAL, 0.82);
+  ub.add(new THREE.CylinderGeometry(0.242, 0.242, 0.031, 48, 1, true).translate(0, -0.9655, 0), DARK_TI, 0.85, 0.36, MAT_MODE_RADIAL, 0.82);
   ub.add(new THREE.TorusGeometry(0.289, 0.0022, 6, 48).rotateX(PI * 0.5).translate(0, -0.9408, 0), RUBBER, 0.0, 0.86, MAT_MODE_ISO, 0.9);
   for (const isTop of [true, false]) {
     const fg = new THREE.LatheGeometry(flPts, 48); if (!isTop) fg.scale(1, -1, 1); fg.translate(0, isTop ? -0.9415 : -0.9896, 0);
@@ -168,12 +161,8 @@ export function buildAetherHull(
   const ownHullMesh = sharedUber ? null : ub.build(studioMat, 'Aether_Hull_Uber');
   if (ownHullMesh) group.add(ownHullMesh);
 
-  const irisMat = createIrisDiscMat(atlasTex);
-  const topIrisGeo = applyAtlasUv(new THREE.CircleGeometry(0.241, 48).rotateX(-PI * 0.5).translate(0, -0.9495, 0), 'irisHatch');
-  const botIrisGeo = applyAtlasUv(new THREE.CircleGeometry(0.241, 48).rotateX(PI * 0.5).translate(0, -0.9819, 0), 'irisHatch');
-  const irisGeo = mergeGeometries([topIrisGeo, botIrisGeo], false); topIrisGeo.dispose(); botIrisGeo.dispose();
-  irisGeo.computeBoundingSphere();
-  const irisMesh = new THREE.Mesh(irisGeo, irisMat); irisMesh.name = 'Belly_Iris_Hatch'; irisMesh.frustumCulled = true; group.add(irisMesh);
+  const iris = createBellyIrisHatch(atlasTex);
+  group.add(iris.mesh);
 
   // Split BackSide / FrontSide canopy & dome glass shell
   const glassGeo = buildGlassShell(prof);
@@ -188,7 +177,7 @@ export function buildAetherHull(
     group,
     dispose: (): void => {
       if (ownHullMesh) ownHullMesh.geometry.dispose();
-      irisGeo.dispose(); irisMat.dispose();
+      iris.dispose();
       glassGeo.dispose(); glassInMat.dispose(); glassOutMat.dispose();
     },
   };

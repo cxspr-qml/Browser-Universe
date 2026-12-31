@@ -6,6 +6,7 @@ uniform highp vec3 uAnchorA;
 uniform highp vec3 uAnchorB;
 uniform highp float uSag;
 uniform highp float uTime;
+uniform highp float uTension;
 
 varying highp vec3 vWorldPos;
 varying highp vec3 vNormalW;
@@ -16,7 +17,8 @@ void main() {
   highp float t = clamp(position.y + 0.5, 0.0, 1.0);
   highp float omt = 1.0 - t;
   highp vec3 mid = (uAnchorA + uAnchorB) * 0.5;
-  highp float swayScale = min(abs(uSag) + 0.04, 0.32);
+  highp float swayDamp = 1.0 - clamp(uTension, 0.0, 1.0) * 0.78;
+  highp float swayScale = min(abs(uSag) + 0.04, 0.32) * swayDamp;
   highp vec3 sway = vec3(
     sin(uTime * 0.72) * 0.014,
     cos(uTime * 0.54) * 0.008,
@@ -47,18 +49,19 @@ void main() {
 
 const TETHER_FRAG = /* glsl */ `
 precision highp float;
-uniform highp float uTime;
+uniform highp float uPulsePhase;
+uniform highp float uTension;
 
 varying highp vec3 vWorldPos;
 varying highp vec3 vNormalW;
 varying highp float vT;
 varying highp float vU;
 
-highp vec3 toSrgb(highp vec3 c) {
-  highp vec3 k = clamp(c, vec3(0.0), vec3(1.0));
+mediump vec3 toSrgb(mediump vec3 c) {
+  mediump vec3 k = clamp(c, vec3(0.0), vec3(1.0));
   return mix(
     k * 12.92,
-    1.055 * pow(max(k, vec3(1e-5)), vec3(1.0 / 2.4)) - vec3(0.055),
+    1.055 * pow(max(k, vec3(1e-4)), vec3(1.0 / 2.4)) - vec3(0.055),
     step(vec3(0.0031308), k)
   );
 }
@@ -74,35 +77,41 @@ void main() {
   highp float angle = vU * 6.2831853;
   highp float braidA = 0.5 + 0.5 * sin(vT * 210.0 + angle * 4.0);
   highp float braidB = 0.5 + 0.5 * sin(vT * 210.0 - angle * 4.0);
-  highp float weave = mix(0.62, 1.0, braidA * 0.5 + braidB * 0.5);
+  mediump float weave = mix(0.62, 1.0, braidA * 0.5 + braidB * 0.5);
 
-  highp float endCollar = max(smoothstep(0.06, 0.035, vT), smoothstep(0.94, 0.965, vT));
-  highp vec3 sheathBase = mix(vec3(0.24, 0.27, 0.31) * weave, vec3(0.11, 0.13, 0.16), endCollar);
+  mediump float endCollar = max(smoothstep(0.06, 0.035, vT), smoothstep(0.94, 0.965, vT));
+  mediump vec3 sheathBase = mix(vec3(0.24, 0.27, 0.31) * weave, vec3(0.11, 0.13, 0.16), endCollar);
 
   highp float ndv = clamp(dot(N, V), 0.001, 1.0);
-  highp float ndl = clamp((dot(N, L) + 0.35) / 1.35, 0.0, 1.0);
-  highp float omv = max(1.0 - ndv, 0.0);
-  highp float omv3 = omv * omv * omv;
-  highp float spec = pow(max(dot(N, H), 0.0), mix(18.0, 42.0, endCollar)) * mix(0.45, 0.85, endCollar);
+  mediump float ndl = clamp((dot(N, L) + 0.35) / 1.35, 0.0, 1.0);
+  mediump float omv = max(1.0 - ndv, 0.0);
+  mediump float omv3 = omv * omv * omv;
+  highp float ndh = max(dot(N, H), 1e-4);
+  mediump float spec = pow(ndh, mix(18.0, 42.0, endCollar)) * mix(0.45, 0.85, endCollar);
 
-  highp vec3 lit = sheathBase * (0.28 + 0.72 * ndl) + vec3(0.88, 0.92, 1.0) * (spec + omv3 * 0.24);
+  mediump vec3 lit = sheathBase * (0.28 + 0.72 * ndl) + vec3(0.88, 0.92, 1.0) * (spec + omv3 * 0.24);
 
-  // Seamless traveling amber-cyan status pulse from anchor A toward anchor B.
-  highp float dMain = abs(fract(vT - uTime * 0.38) - 0.5);
+  // Seamless traveling amber-cyan status pulse accelerating with tether tension.
+  highp float ten = clamp(uTension, 0.0, 1.0);
+  highp float dMain = abs(fract(vT - uPulsePhase * 0.38) - 0.5);
   highp float pulseMain = exp(-dMain * dMain * 88.0);
-  highp float dSub = abs(fract(vT - uTime * 0.21 + 0.35) - 0.5);
+  highp float dSub = abs(fract(vT - uPulsePhase * 0.21 + 0.35) - 0.5);
   highp float pulseSub = exp(-dSub * dSub * 140.0) * 0.45;
   highp float strand = smoothstep(0.76, 0.96, sin(angle * 2.0 + vT * 26.0));
-  highp vec3 pulseCol = mix(vec3(0.98, 0.68, 0.24), vec3(0.26, 0.88, 0.98), smoothstep(0.15, 0.85, vT));
-  highp vec3 emissive = pulseCol * ((pulseMain + pulseSub) * (0.45 + 0.85 * strand) + 0.12 * strand) * (1.0 - endCollar);
+  mediump vec3 basePulse = mix(vec3(0.98, 0.68, 0.24), vec3(0.26, 0.88, 0.98), smoothstep(0.15, 0.85, vT));
+  mediump vec3 pulseCol = mix(basePulse, vec3(1.0, 0.66, 0.22), ten * 0.32);
+  mediump float pulseGain = (pulseMain + pulseSub) * (0.45 + 0.85 * strand) + 0.12 * strand;
+  mediump vec3 emissive = pulseCol * pulseGain * (1.0 + ten * 0.35) * (1.0 - endCollar);
 
-  highp vec3 col = lit + emissive;
+  mediump vec3 col = lit + emissive;
   gl_FragColor = vec4(toSrgb(col / (vec3(1.0) + col * 0.28)), 1.0);
 }`;
 
+const TETHER_MAX_LEN = 1.65;
+
 export interface SpaceTetherHandle {
   mesh: THREE.Mesh;
-  update(a: THREE.Vector3, b: THREE.Vector3, sag: number, elapsed: number, visible: boolean): void;
+  update(a: THREE.Vector3, b: THREE.Vector3, sag: number, elapsed: number, visible: boolean, tension?: number): void;
   dispose(): void;
 }
 
@@ -114,6 +123,8 @@ export function createSpaceTether(): SpaceTetherHandle {
       uAnchorB: { value: new THREE.Vector3(0, -0.5, 0) },
       uSag: { value: 0.18 },
       uTime: { value: 0.0 },
+      uPulsePhase: { value: 0.0 },
+      uTension: { value: 0.0 },
     },
     vertexShader: TETHER_VERT,
     fragmentShader: TETHER_FRAG,
@@ -127,16 +138,34 @@ export function createSpaceTether(): SpaceTetherHandle {
 
   const uA = material.uniforms.uAnchorA.value as THREE.Vector3;
   const uB = material.uniforms.uAnchorB.value as THREE.Vector3;
+  let lastElapsed = -1;
+  let pulsePhase = 0;
 
   return {
     mesh,
-    update(a: THREE.Vector3, b: THREE.Vector3, sag: number, elapsed: number, visible: boolean): void {
+    update(a: THREE.Vector3, b: THREE.Vector3, sag: number, elapsed: number, visible: boolean, tension = 0): void {
       mesh.visible = visible;
       if (!visible) return;
+      const ten = Math.min(1, Math.max(0, tension));
+      const d = a.distanceTo(b);
+      const dynSag = Math.min(0.34, Math.max(0.04, 0.06 + (TETHER_MAX_LEN - d) * 0.14));
+      const blendedSag = sag > 0 ? sag * 0.5 + dynSag * 0.5 : dynSag;
+      const effSag = blendedSag * (1.0 - ten * 0.78);
+
+      if (lastElapsed < 0 || elapsed < lastElapsed) {
+        pulsePhase = elapsed;
+      } else {
+        const dt = Math.min(0.1, elapsed - lastElapsed);
+        pulsePhase += dt * (1.0 + ten * 1.45);
+      }
+      lastElapsed = elapsed;
+
       uA.copy(a);
       uB.copy(b);
-      material.uniforms.uSag.value = sag;
+      material.uniforms.uSag.value = effSag;
       material.uniforms.uTime.value = elapsed;
+      material.uniforms.uPulsePhase.value = pulsePhase;
+      material.uniforms.uTension.value = ten;
     },
     dispose(): void {
       geometry.dispose();

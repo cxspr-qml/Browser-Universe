@@ -138,18 +138,26 @@ export function previewSystemAt(gx: number, gy: number, gz: number): SystemPrevi
   return { gx, gy, gz, seed, name: h.name, badge: h.badge, archetype: h.archetype, coreColor: [h.coreColor[0], h.coreColor[1], h.coreColor[2]] };
 }
 
+function computeSafeArrivalR(archetype: SystemArchetype, stars: StarBody[], bh: BlackHoleBody | null, binarySep: number): number {
+  if (bh) return Math.max(12.0 * bh.radius, 1.05 * bh.soiRadius);
+  if (archetype === 'binary' && stars.length >= 2) return Math.max(10.2 * Math.max(stars[0].radius, stars[1].radius), 2.2 * binarySep);
+  return stars.length > 0 ? Math.max(10.2 * stars[0].radius, 1.02 * stars[0].soiRadius) : 0;
+}
+
 export function generateSystemFromCoords(gx: number, gy: number, gz: number, typeOverride?: SystemArchetype): StarSystem {
-  const seed = hashCoords(gx, gy, gz);
-  const sys = generateSystem(seed, typeOverride);
-  const galactic = sampleGalacticField(gx, gy, gz);
+  const seed = hashCoords(gx, gy, gz), sys = generateSystem(seed, typeOverride), galactic = sampleGalacticField(gx, gy, gz);
   sys.gx = gx; sys.gy = gy; sys.gz = gz; sys.galactic = galactic;
   const inSeedBank = isFrozenSeedBankBox(gx, gy, gz);
-  if (!typeOverride && !inSeedBank) {
-    applyGalacticModulation(sys, galactic, createRng((seed ^ 0xa511e9b3) >>> 0), R_STAR_DEFAULT_U, STAR_RADIUS_MIN_U, STAR_RADIUS_MAX_U);
-  }
+  if (!typeOverride && !inSeedBank) applyGalacticModulation(sys, galactic, createRng((seed ^ 0xa511e9b3) >>> 0), R_STAR_DEFAULT_U, STAR_RADIUS_MIN_U, STAR_RADIUS_MAX_U);
   if (!inSeedBank) {
     if (sys.blackHole && !sys.blackHole.variant) sys.blackHole.variant = rollBhVariant(gx, gy, gz, seed);
     sys.wormhole = rollWormholeForCoords(gx, gy, gz, seed);
+    const insidePl = sys.planets.some((pl) => { pl.getPosition(0, _mPPos); return Math.hypot(sys.spawnPos.x - _mPPos.x, sys.spawnPos.y - _mPPos.y, sys.spawnPos.z - _mPPos.z) <= 0.75 * pl.soiRadius; });
+    if (!insidePl) {
+      const sep = sys.stars.length >= 2 ? sys.stars[0].orbitRadius + sys.stars[1].orbitRadius : 0;
+      const minR = computeSafeArrivalR(sys.archetype, sys.stars, sys.blackHole, sep), curR = Math.hypot(sys.spawnPos.x, sys.spawnPos.y, sys.spawnPos.z);
+      if (curR < minR) { const s = curR > 1e-4 ? minR / curR : 0; sys.spawnPos = s > 0 ? { x: sys.spawnPos.x * s, y: sys.spawnPos.y * s, z: sys.spawnPos.z * s } : { x: 0, y: minR * 0.18, z: minR }; }
+    }
   }
   return sys;
 }
@@ -233,7 +241,8 @@ export function generateSystem(seed: number, typeOverride?: SystemArchetype): St
   hero.getPosition(0, _heroPos);
   let spawnPos: Vec3d, lx: number, ly: number, lz: number;
   if (freeVista) {
-    const vistaR = Math.max(starClearanceU * 1.45, AU_TO_U * (0.65 + rng() * 0.85) * Math.min(1.5, hzScale)), az = rng() * Math.PI * 2, cEl = Math.cos(elevRad);
+    const safeArrR = computeSafeArrivalR(archetype, stars, blackHole, binarySep);
+    const vistaR = Math.max(safeArrR, starClearanceU * 1.45, AU_TO_U * (0.65 + rng() * 0.85) * Math.min(1.5, hzScale)), az = rng() * Math.PI * 2, cEl = Math.cos(elevRad);
     spawnPos = { x: Math.cos(az) * cEl * vistaR, y: Math.sin(elevRad) * vistaR, z: Math.sin(az) * cEl * vistaR };
     for (let i = 0; i < planets.length; i++) {
       planets[i].getPosition(0, _mPPos);
@@ -248,14 +257,17 @@ export function generateSystem(seed: number, typeOverride?: SystemArchetype): St
     const distHero = Math.max(1, Math.hypot(_heroPos.x, _heroPos.y, _heroPos.z));
     const dirX = _heroPos.x / distHero, dirY = _heroPos.y / distHero, dirZ = _heroPos.z / distHero;
     const tanLen = Math.hypot(dirX, dirZ), tanX = tanLen > 1e-4 ? -dirZ / tanLen : 1, tanZ = tanLen > 1e-4 ? dirX / tanLen : 0;
-    // Clamp 3D spawn offset inside [biome/ring-safe floor, 0.85 * SOI] so soiBlend > 0 on arrival.
+    // Clamp 3D spawn offset inside [biome/ring-safe floor, 0.72 * SOI] so soiBlend === 1.0 on arrival.
     const cushionClear = hero.radius * getBiomeCushionRatio(hero.biome) + 160;
     const ringClear = hero.ring ? hero.radius * (hero.ring.outerScale + 0.55) + 160 : 0;
-    const minClear = Math.max(cushionClear, ringClear);
-    const spawnDist = clamp(hero.radius * (hero.radius > 450 ? 6.8 : 8.2) + 160, minClear, Math.max(minClear, 0.85 * hero.soiRadius));
+    const minClear = Math.max(cushionClear, ringClear), maxSoi = Math.max(minClear, 0.72 * hero.soiRadius);
+    const spawnDist = clamp(hero.radius * (hero.radius > 450 ? 6.8 : 8.2) + 160, minClear, maxSoi);
     const tanS = Math.tan(sideRad), tanE = Math.tan(elevRad), backOff = spawnDist / Math.hypot(1, tanS, tanE);
     const sideOff = backOff * tanS * sideSign, elevOff = backOff * tanE;
-    spawnPos = { x: _heroPos.x + dirX * backOff + tanX * sideOff, y: _heroPos.y + dirY * backOff + elevOff, z: _heroPos.z + dirZ * backOff + tanZ * sideOff };
+    let ox = dirX * backOff + tanX * sideOff, oy = dirY * backOff + elevOff, oz = dirZ * backOff + tanZ * sideOff;
+    const oLen = Math.hypot(ox, oy, oz);
+    if (oLen > maxSoi) { const k = maxSoi / oLen; ox *= k; oy *= k; oz *= k; }
+    spawnPos = { x: _heroPos.x + ox, y: _heroPos.y + oy, z: _heroPos.z + oz };
     const hLen = Math.max(1, Math.hypot(_heroPos.x - spawnPos.x, _heroPos.y - spawnPos.y, _heroPos.z - spawnPos.z)), sLen = Math.max(1, Math.hypot(-spawnPos.x, -spawnPos.y, -spawnPos.z));
     lx = ((_heroPos.x - spawnPos.x) / hLen) * 0.55 + (-spawnPos.x / sLen) * 0.45;
     ly = ((_heroPos.y - spawnPos.y) / hLen) * 0.55 + (-spawnPos.y / sLen) * 0.45 - 0.18;

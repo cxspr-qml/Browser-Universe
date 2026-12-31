@@ -6,6 +6,21 @@ export const WARP_SPOOL_END = 0.8;
 export const WARP_SWAP_TIME = 1.6;
 export const WARP_TUNNEL_END = 2.2;
 
+function smootherstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+/**
+ * Returns 1.0 during spool/tunnel, fades smoothly to 0 across arrive, and 0 when idle.
+ */
+export function evalWarpGravitySuppress(phase: WarpPhase, elapsed: number): number {
+  if (phase === 'idle') return 0.0;
+  if (phase === 'spool' || phase === 'tunnel') return 1.0;
+  if (!Number.isFinite(elapsed)) return 1.0;
+  return Math.max(0.0, Math.min(1.0, 1.0 - smootherstep(WARP_TUNNEL_END, WARP_DURATION, elapsed)));
+}
+
 export class WarpController {
   private phase: WarpPhase = 'idle';
   private elapsed = 0;

@@ -1,4 +1,4 @@
-import type { ControlInput, OrbitalBody, ShipState, StarSystem, Vec3d } from '../types/space';
+import type { ControlInput, OrbitalBody, ShipState, StarSystem, Vec3d, WarpPhase } from '../types/space';
 import { CRUISE_MAX, GRAV_SOI_MOON_MULT, GRAV_SOI_PLANET_MULT, GRAV_SOI_STAR_MULT, LANDING_PARK_THROTTLE, SOI_BLEND_INNER, SOI_ORBIT_MULT, SOI_RADIUS_MULT, STELLAR_SKIM_CUSHION_H, STELLAR_SKIM_RATIO, SURFACE_CLEARANCE_U, SURGE_COOLDOWN_S, SURGE_DURATION_S, SURGE_IMPULSE_U } from './constants';
 import { BH_INFALL_FLOOR_RATIO, BH_MU_SCALE, DRAG_ENGINE_OFF, MAX_BANK_RAD, MAX_GRAV_ACCEL, MAX_GRAV_G, MAX_LEAD_PITCH_RAD, MAX_LEAD_YAW_RAD, MAX_PITCH_RAD, ONE_G, PITCH_RATE, STAR_HEAT_BAND, STAR_MU_SCALE, YAW_RATE, computeAdaptiveCruiseSpeed, computeDragRate, computeTargetCruiseSpeed, createShipStateForSystem } from './flightMetrics';
 import { computeBhRadialThrottle, createBhFieldResult, createBhFloorResult, evalBlackHoleField, isBhInteriorBlockingFloor, resolveBlackHoleFloor, stepBhInterior } from './bhPhysics';
@@ -6,6 +6,7 @@ import { applyRadialDragSplit, applyTerminalRetroBrake, computePlanetMu, compute
 import { CAPTURE_HOVER, CAPTURE_PARK, CAPTURE_VTOL, alignBellyDown, applyBellyDownIfCaptured, applyCaptureThrustModel, considerLandingCandidate, createLandingCandidate, extractForwardFromQuat, extractYawPitchFromQuat, getPlanetContactRadius, isGasPlanet, resetLandingCandidate, resolveInelasticContact, updateApproachLatch, updateSurfacePhaseState } from './landingPhysics';
 import { SKIM_AVOID_PITCH_RAD, SKIM_MAX_BANK_RAD, SKIM_PITCH_MAX_RAD, SKIM_PITCH_MIN_RAD, applyLocalTangentYawPitch, buildTangentFrame, computeSurfaceLeadGain } from './landingTangent';
 import { rotateByInverseQuat, shapeRadialStick, smoothstep, stepSpring, writeHorizonQuaternion } from './math';
+import { evalWarpGravitySuppress } from './warpController';
 
 export { BH_INFALL_FLOOR_RATIO, BH_MU_SCALE, DRAG_ENGINE_OFF, MAX_BANK_RAD, MAX_GRAV_ACCEL, MAX_GRAV_G, MAX_LEAD_PITCH_RAD, MAX_LEAD_YAW_RAD, MAX_PITCH_RAD, ONE_G, PITCH_RATE, STAR_HEAT_BAND, STAR_MU_SCALE, YAW_RATE, computeAdaptiveCruiseSpeed, computeDragRate, computeTargetCruiseSpeed, createShipStateForSystem };
 export { STAR_FLOOR_GIANT_U, STAR_FLOOR_U } from './constants';
@@ -18,11 +19,14 @@ const _curr: Vec3d = { x: 0, y: 0, z: 0 }, _prev: Vec3d = { x: 0, y: 0, z: 0 }, 
 const _cand = createLandingCandidate(), _bhField = createBhFieldResult(), _bhFloor = createBhFloorResult();
 
 export function stepFlightPhysics(
-  state: ShipState, input: ControlInput, system: StarSystem, simTime: number, rawDt: number, freezeControls = false
+  state: ShipState, input: ControlInput, system: StarSystem, simTime: number, rawDt: number, freezeControls = false,
+  warpSnap?: { phase: WarpPhase; elapsed: number }
 ): void {
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
   if (dt <= 0) return;
 
+  const gSuppress = warpSnap ? evalWarpGravitySuppress(warpSnap.phase, warpSnap.elapsed) : (freezeControls ? evalWarpGravitySuppress('spool', 0) : 0);
+  const gScale = 1 - gSuppress, inWarpLock = gSuppress >= 1.0;
   if (freezeControls) { _stick.x = 0; _stick.y = 0; } else { shapeRadialStick(input.stickX, input.stickY, _stick); }
   state.engineOn = freezeControls ? false : input.engineOn;
   const rawThrottle = Number.isFinite(input.throttle) ? Math.max(0, Math.min(0.99, input.throttle)) : (state.engineOn ? 0.25 : 0);
@@ -118,6 +122,9 @@ export function stepFlightPhysics(
     if (sDomA * stScale > domAccel) { domAccel = sDomA * stScale; domOutX = sOutX; domOutY = sOutY; domOutZ = sOutZ; }
   }
 
+  if (gSuppress > 0) { gx *= gScale; gy *= gScale; gz *= gScale; starHeat *= gScale; stellarRumbleW *= gScale; }
+  if (inWarpLock) { inGravSoi = false; for (let i = 0; i < system.stars.length; i++) { system.stars[i].getPosition(simTime, _bp); const rx = state.posX - _bp.x, ry = state.posY - _bp.y, rz = state.posZ - _bp.z, r = Math.hypot(rx, ry, rz), ox = r > 1e-4 ? rx / r : 0, oy = r > 1e-4 ? ry / r : 0, oz = r > 1e-4 ? rz / r : 1, vr = state.velX * ox + state.velY * oy + state.velZ * oz; if (vr < 0) { state.velX -= ox * vr; state.velY -= oy * vr; state.velZ -= oz * vr; } } }
+
   state.surgeArmed = (rawThrottle >= 0.985 || horizonLocked) && state.surgeCooldown <= 0;
   if (!freezeControls && input.surgeTrigger && state.surgeArmed && state.surgeTimer <= 0) { state.surgeTimer = SURGE_DURATION_S; state.surgeCooldown = SURGE_COOLDOWN_S; state.surgeArmed = false; }
   const surging = state.surgeTimer > 0, f = state.activeFrame; let dispX = 0, dispY = 0, dispZ = 0;
@@ -127,7 +134,7 @@ export function stepFlightPhysics(
     f.bodyId = soiBodyId; f.blend = soiBlend; f.velX = _bv.x; f.velY = _bv.y; f.velZ = _bv.z;
   } else { f.bodyId = null; f.blend = 0; f.velX = 0; f.velY = 0; f.velZ = 0; }
 
-  const inCapture = updateApproachLatch(state, _cand, rawThrottle, surging);
+  const inCapture = inWarpLock ? false : updateApproachLatch(state, _cand, rawThrottle, surging);
   const effThrottle = state.dropThrottleTo >= 0 ? Math.min(rawThrottle, state.dropThrottleTo) : rawThrottle;
   _velTmp.x = state.velX; _velTmp.y = state.velY; _velTmp.z = state.velZ;
   const capFlags = inCapture ? applyCaptureThrustModel(_cand, state.engineOn, effThrottle, surging, _stick.y, gx, gy, gz, _velTmp, dt, _adjG) : 0;
@@ -203,6 +210,11 @@ export function stepFlightPhysics(
   let nextX = prevX + state.velX * dt + dispX, nextY = prevY + state.velY * dt + dispY, nextZ = prevZ + state.velZ * dt + dispZ;
   for (let i = 0; i < system.stars.length; i++) {
     const st = system.stars[i]; st.getPosition(simTime, _bp); const barrierR = st.radius * STELLAR_SKIM_RATIO;
+    if (inWarpLock) {
+      const rx = nextX - _bp.x, ry = nextY - _bp.y, rz = nextZ - _bp.z, r = Math.hypot(rx, ry, rz), rKeep = st.radius * 1.15;
+      if (r < rKeep) { const ox = r > 1e-4 ? rx / r : 0, oy = r > 1e-4 ? ry / r : 0, oz = r > 1e-4 ? rz / r : 1, rN = r + (rKeep - r) * (1 - Math.exp(-4.0 * dt)); nextX = _bp.x + ox * rN; nextY = _bp.y + oy * rN; nextZ = _bp.z + oz * rN; }
+      continue;
+    }
     if (sweepSphereBarrier(prevX, prevY, prevZ, nextX, nextY, nextZ, _bp.x, _bp.y, _bp.z, barrierR, _sweep)) {
       nextX = _sweep.x; nextY = _sweep.y; nextZ = _sweep.z; cushionActive = true;
       const vn = state.velX * _sweep.nx + state.velY * _sweep.ny + state.velZ * _sweep.nz;

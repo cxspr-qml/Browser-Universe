@@ -109,7 +109,15 @@ export function applyGalacticModulation(
     st.cls = ob.cls; st.luminosity = ob.luminosity; st.coreColor = ob.coreRgb;
     st.coronaColor = ob.coronaRgb; st.lightColor = ob.lightRgb;
     st.radius = Math.max(rMin, Math.min(rMax, rStarDefault * ob.radiusScale * 0.96));
+    st.soiRadius = st.radius * 4.5;
     sys.badge = `${ob.cls}-STAR`;
+    if (!isFrozenSeedBankBox(sys.gx, sys.gy, sys.gz)) {
+      const minR = 10.2 * st.radius, curR = Math.hypot(sys.spawnPos.x, sys.spawnPos.y, sys.spawnPos.z);
+      if (curR < minR) {
+        const s = curR > 1e-4 ? minR / curR : 0;
+        sys.spawnPos = s > 0 ? { x: sys.spawnPos.x * s, y: sys.spawnPos.y * s, z: sys.spawnPos.z * s } : { x: 0, y: minR * 0.18, z: minR };
+      }
+    }
   } else if (galactic.region === 'halo' && sys.archetype === 'single' && sys.stars.length === 1 && rng() < 0.35) {
     const old = getStarSpec(rng() < 0.5 ? 'K' : 'M');
     const st = sys.stars[0];

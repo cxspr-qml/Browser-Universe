@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 const MAX_YAW = Math.PI;
 const MAX_PITCH = (75 * Math.PI) / 180;
+const MIN_PITCH = -(95 * Math.PI) / 180;
 const TOUCH_SENS = 0.0065;
 const MOUSE_SENS = 0.0042;
 const DOUBLE_TAP_MS = 320;
@@ -51,7 +52,7 @@ export class CockpitFreeLook {
 
     const sens = e.pointerType === 'touch' ? TOUCH_SENS : MOUSE_SENS;
     this.yaw = Math.max(-MAX_YAW, Math.min(MAX_YAW, this.yaw - dx * sens));
-    this.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, this.pitch - dy * sens));
+    this.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, this.pitch - dy * sens));
   };
 
   private readonly onPointerEnd = (e: PointerEvent): void => {
@@ -110,11 +111,11 @@ export class CockpitFreeLook {
   setLookAngles(yaw: number, pitch: number): void {
     this.returningForward = false;
     this.yaw = Math.max(-MAX_YAW, Math.min(MAX_YAW, yaw));
-    this.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch));
+    this.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, pitch));
   }
 
-  update(dt: number, stickActive: boolean): void {
-    if (stickActive && this.activePointerId === null) {
+  update(dt: number, stickActive: boolean, allowAutoRecenter = true): void {
+    if (allowAutoRecenter && stickActive && this.activePointerId === null) {
       this.returningForward = true;
     }
 

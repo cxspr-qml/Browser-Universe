@@ -5,7 +5,9 @@ import {
   type FlightButtonState,
 } from '../cockpit/aether/aetherTypes';
 import { buildAetherObservatory, type AetherObservatoryFullHandle } from '../cockpit/aether/buildAetherObservatory';
+import { setBellyIrisOpen } from '../cockpit/aether/bellyIrisHatch';
 import type { HumanoidState, HumanoidViewMode } from '../cockpit/humanoid/humanoidRig';
+import { ZoneChoreography, type ShipZone, type ZoneChoreographyState, type ZoneViewMode } from '../cockpit/humanoid/zoneChoreography';
 import { MicroImpacts } from '../render/microImpacts';
 import { COCKPIT_FAR, COCKPIT_NEAR } from '../sim/constants';
 import { computeBodyScience, type BodyScienceTelemetry } from '../sim/eclipseMath';
@@ -38,6 +40,10 @@ export class CockpitRig {
   private readonly microImpacts: MicroImpacts;
 
   private readonly gravTracker = new GravityWellTracker();
+  private readonly zones = new ZoneChoreography();
+  private lastZone = '';
+  private lastTr = '';
+  private lastView = '';
   private readonly gravHudData = createGravityHudData();
   private readonly speedFormatter = new SpeedUnitFormatter();
   private readonly speedOut = createSpeedReadout();
@@ -74,10 +80,8 @@ export class CockpitRig {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(56, aspect, COCKPIT_NEAR, COCKPIT_FAR);
     this.camera.position.set(0, 0, 0);
-
     this.root = new THREE.Group();
     this.scene.add(this.root);
-
     if (this.isClassic) {
       this.classic = buildClassicBridge(this.root, envMap);
       this.aether = null;
@@ -94,16 +98,12 @@ export class CockpitRig {
         },
       };
     }
-
     this.microImpacts = new MicroImpacts();
     this.scene.add(this.microImpacts.mesh);
     this.setAspect(aspect);
   }
 
-  prewarm(renderer: THREE.WebGLRenderer): void {
-    if (this.disposed) return;
-    renderer.compile(this.scene, this.camera);
-  }
+  prewarm(renderer: THREE.WebGLRenderer): void { if (!this.disposed) renderer.compile(this.scene, this.camera); }
 
   setEnvMap(envMap: THREE.CubeTexture): void {
     if (this.aether) this.aether.setSkyCube(envMap);
@@ -113,12 +113,16 @@ export class CockpitRig {
   }
 
   setHumanoidMode(mode: HumanoidState, view: HumanoidViewMode = '1p'): void {
+    const z: ShipZone = mode === 'CHARGING_RECLINER' ? 'CHARGING_RECLINER' : mode === 'EVA_TETHER' ? 'EVA_TETHER' : 'SEATED_PILOT';
+    this.zones.setZoneInstant(z, view);
+    this.lastZone = z; this.lastTr = 'IDLE'; this.lastView = this.zones.state.viewMode;
     this.aether?.setHumanoidMode(mode, view);
   }
-
-  setEnvironmentFx(starWash: number, cockpitFlash: number, redLamp: number): void {
-    this.aether?.setEnvironmentFx(starWash, cockpitFlash, redLamp);
-  }
+  requestShipZone(z: ShipZone): boolean { return !this.isClassic && this.zones.requestZone(z); }
+  toggleShipViewMode(): ZoneViewMode { return this.zones.toggleViewMode(); }
+  getZoneState(): ZoneChoreographyState { return this.zones.state; }
+  isFlightLocked(): boolean { return !this.isClassic && this.zones.state.flightLocked; }
+  setEnvironmentFx(starWash: number, cockpitFlash: number, redLamp: number): void { this.aether?.setEnvironmentFx(starWash, cockpitFlash, redLamp); }
 
   updateEnvRotation(skyQuat: THREE.Quaternion, shipQuat: THREE.Quaternion): void {
     if (!this.classic) return;
@@ -163,10 +167,7 @@ export class CockpitRig {
 
   private syncTelemetryAndButtons(state: ShipState, system: StarSystem, warp: WarpSnapshot, safeDt: number): void {
     if (this.cachedSeed !== system.seed) {
-      this.cachedSeed = system.seed;
-      this.simTime = 0;
-      this.gravTracker.reset();
-      this.speedFormatter.reset();
+      this.cachedSeed = system.seed; this.simTime = 0; this.gravTracker.reset(); this.speedFormatter.reset();
     } else if (warp.phase === 'idle') {
       this.simTime += safeDt;
     }
@@ -175,16 +176,14 @@ export class CockpitRig {
     this.speedFormatter.format(Math.max(0, showSpd), this.screenTime * 1000, this.speedOut);
 
     if (this.activeCruise?.phase === 'interstellar_cruise' || warp.phase !== 'idle') {
-      this.gravHudData.visible = false;
-      this.gravHudData.opacity = 0;
+      this.gravHudData.visible = false; this.gravHudData.opacity = 0;
     } else {
       this.gravTracker.update(system, this.simTime, state, this.gravHudData);
     }
 
     const targetName = state.nearestName;
     if (this.cachedScienceSeed !== system.seed || this.cachedScienceName !== targetName) {
-      this.cachedScienceSeed = system.seed;
-      this.cachedScienceName = targetName;
+      this.cachedScienceSeed = system.seed; this.cachedScienceName = targetName;
       const star = system.stars.length > 0 ? system.stars[0] : null;
       const body = system.planets.find((p) => p.name === targetName)
         ?? system.stars.find((s) => s.name === targetName)
@@ -199,9 +198,7 @@ export class CockpitRig {
       | (state.horizonLocked ? 8 : 0) | (highGrav ? 16 : 0) | (moving ? 32 : 0);
     if (mask !== this.lastBtnMask) {
       this.lastBtnMask = mask;
-      this.btnState = resolveFlightButtonState(
-        state.engineOn, warpActive, state.surgeArmed, state.horizonLocked, state.gravG, this.speedOut.beta,
-      );
+      this.btnState = resolveFlightButtonState(state.engineOn, warpActive, state.surgeArmed, state.horizonLocked, state.gravG, this.speedOut.beta);
     }
     syncLeftFlightButton(this.btnState, this.leftBtnCache);
   }
@@ -214,12 +211,8 @@ export class CockpitRig {
         science: this.cachedScience, btnState: this.btnState, cruise: this.activeCruise,
       };
     } else {
-      this.hudState.state = state;
-      this.hudState.system = system;
-      this.hudState.warp = warp;
-      this.hudState.science = this.cachedScience;
-      this.hudState.btnState = this.btnState;
-      this.hudState.cruise = this.activeCruise;
+      this.hudState.state = state; this.hudState.system = system; this.hudState.warp = warp;
+      this.hudState.science = this.cachedScience; this.hudState.btnState = this.btnState; this.hudState.cruise = this.activeCruise;
     }
     const stickX = Math.max(-1, Math.min(1, state.leadYaw / -MAX_LEAD_YAW_RAD));
     const stickY = Math.max(-1, Math.min(1, state.leadPitch / MAX_LEAD_PITCH_RAD));
@@ -261,6 +254,15 @@ export class CockpitRig {
       this.classic.screenMaterial.uniforms.uTime.value = this.screenTime;
       this.classic.screenMaterial.uniforms.uWarpPulse.value = warp.warpPulse;
     } else {
+      const z = this.zones.step(safeDt);
+      if (this.aether && (z.zone !== this.lastZone || z.transition !== this.lastTr || z.viewMode !== this.lastView)) {
+        this.lastZone = z.zone; this.lastTr = z.transition; this.lastView = z.viewMode;
+        const h: HumanoidState = z.transition === 'GETTING_UP' || z.transition === 'SEATING' ? 'GETTING_UP'
+          : z.transition === 'HATCH_EGRESS' || z.transition === 'HATCH_INGRESS' ? 'HATCH_EGRESS' : z.zone;
+        this.aether.setHumanoidMode(h, z.viewMode);
+      }
+      if (this.aether) setBellyIrisOpen(this.aether.root, z.irisOpen01, this.screenTime);
+      this.camera.position.set(z.eyeX, z.eyeY - 0.14, z.eyeZ + 2.0);
       this.refreshAetherHud(state, system, warp, safeDt, forceScreen);
     }
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CockpitFreeLook } from '../cockpit/cockpitFreeLook';
+import type { ShipZone, ZoneViewMode } from '../cockpit/humanoid/zoneChoreography';
 import type { PlanetPipsHandle } from '../components/PlanetPips';
 import type { ThrustLeverHandle } from '../components/ThrustLever';
 import { StarStreakField } from '../render/dustShader';
@@ -46,6 +47,7 @@ export class UniverseEngine {
   private readonly interstellar = new InterstellarController(); private readonly cruiseState = createInterstellarCruiseState();
   private readonly cockpit: CockpitRig; private readonly freeLook: CockpitFreeLook; private readonly audio = new AudioEngine();
   private pipsHandle: PlanetPipsHandle | null = null; private leverHandle: ThrustLeverHandle | null = null; private labHandle: { dispose: () => void } | null = null; private labHost: LabEngineHost | null = null;
+  private zoneUiCb: ((z: ShipZone, busy: boolean, view: ZoneViewMode, warp: boolean) => void) | null = null; private lastZ = ''; private lastZB = false; private lastZV = ''; private lastZW = false;
   private readonly pipProjector = createPlanetPipProjector(); private readonly whTracker = createWormholeTracker(); private readonly surgeDom: SurgeDomCache = { el: null, lastArmed: '', lastLock: '' };
   private readonly telemetryFx: TelemetryFx = { streaksVisible: false, rimVisible: false, shatterCount: 0 };
   private readonly telemetryEnv: TelemetryEnv = { cdlodNodes: 0, stormActive: false, dpr: 1, debrisCount: 0, debrisVisible: false };
@@ -102,12 +104,14 @@ export class UniverseEngine {
     this.cockpit.prewarm(this.renderer);
     this.unsubs.push(
       this.input.onWarpRequest(() => {
+        if (this.cockpit.isFlightLocked()) return;
         if (this.warpCtrl.trigger(this.system.gx, this.system.gy, this.system.gz, this.state.yaw, this.state.pitch, this.baseFov, this.system.galactic)) {
+          const s = this.state; s.velX = s.velY = s.velZ = s.speed = s.relSpeed = s.targetSpeed = 0; s.approachLatched = false; s.dropThrottleTo = -1;
           this.input.setEngineOn(false); this.freeLook.recenter(); this.audio.playWarp();
         }
       }),
       this.input.onEngineChange((on) => { if (this.audioReady) this.audio.playClick(on); }), this.input.onThrottleChange((_v, idx) => { if (this.audioReady) this.audio.playDetent(idx); }),
-      this.input.onSurgeRequest(() => { if (this.state.bhInterior?.active && this.system.blackHole) { triggerBhEject(this.state, this.system.blackHole.radius); this.audio.playSurgeFire(); } else if (this.state.surgeArmed && this.state.surgeTimer <= 0) this.audio.playSurgeFire(); }),
+      this.input.onSurgeRequest(() => { if (this.cockpit.isFlightLocked()) return; if (this.state.bhInterior?.active && this.system.blackHole) { triggerBhEject(this.state, this.system.blackHole.radius); this.audio.playSurgeFire(); } else if (this.state.surgeArmed && this.state.surgeTimer <= 0) this.audio.playSurgeFire(); }),
     );
     this.stepPhysics(0.016, false); this.syncScene(0.016, true); this.updateDataset(); this.audioReady = true;
     canvas.addEventListener('pointerdown', this.onFirstGesture, { once: true, passive: true }); canvas.addEventListener('webglcontextlost', this.onContextLost, false); canvas.addEventListener('webglcontextrestored', this.onContextRestored, false);
@@ -128,8 +132,10 @@ export class UniverseEngine {
   }
 
   unlockAudio(): void { this.audio.unlock(); } setPipsHandle(handle: PlanetPipsHandle | null): void { this.pipsHandle = handle; } setLeverHandle(handle: ThrustLeverHandle | null): void { this.leverHandle = handle; this.lastCmdSpeedText = ''; this.cmdSpeedAcc = 0.09; }
+  setZoneUiListener(cb: ((z: ShipZone, busy: boolean, view: ZoneViewMode, warp: boolean) => void) | null): void { this.zoneUiCb = cb; this.lastZ = ''; }
+  requestShipZone(z: ShipZone): void { if (!this.warpCtrl.isActive()) this.cockpit.requestShipZone(z); } toggleShipViewMode(): void { this.cockpit.toggleShipViewMode(); }
   private stepPhysics(dt: number, warped: boolean): void {
-    stepFlightPhysics(this.state, this.input.sample(dt), this.system, this.simTime, dt, warped);
+    stepFlightPhysics(this.state, this.input.sample(dt), this.system, this.simTime, dt, warped || this.cockpit.isFlightLocked(), this.warpCtrl.snapshot);
     if (this.state.dropThrottleTo >= 0) { this.input.setThrottle(this.state.dropThrottleTo); this.state.dropThrottleTo = -1; }
   }
   private installSystem(gx: number, gy: number, gz: number, keepVel: boolean): void {
@@ -137,8 +143,9 @@ export class UniverseEngine {
     this.impactFx.reset(); this.sysRenderer.clearSystem(); this.system = generateSystemFromCoords(gx, gy, gz);
     this.simTime = 0; this.prevSurgeArmed = false; this.state = createShipStateForSystem(this.system);
     if (keepVel) {
-      const s = this.state, sp = Math.min(prevSpeed, CRUISE_MAX * 0.84);
+      const s = this.state, sp = Math.min(prevSpeed, CRUISE_MAX * 0.84), st0 = this.system.stars[0], r0 = Math.hypot(s.posX, s.posY, s.posZ);
       this.scratchQuat.set(s.quat.x, s.quat.y, s.quat.z, s.quat.w); this.scratchCamFwd.set(0, 0, -1).applyQuaternion(this.scratchQuat);
+      if (st0 && r0 < 10.2 * st0.radius && r0 > 1e-6 && this.scratchCamFwd.x * s.posX + this.scratchCamFwd.y * s.posY + this.scratchCamFwd.z * s.posZ < 0) this.scratchCamFwd.set(s.posX / r0, s.posY / r0, s.posZ / r0);
       s.velX = this.scratchCamFwd.x * sp; s.velY = this.scratchCamFwd.y * sp; s.velZ = this.scratchCamFwd.z * sp;
       s.speed = sp; s.relSpeed = sp; s.throttle = prevThr; s.throttleBlend = prevThrBlend; s.engineOn = prevEng;
     }
@@ -167,8 +174,12 @@ export class UniverseEngine {
   private syncScene(dt: number, forceScreen = false): void {
     const warpTick = this.warpCtrl.update(dt, this.baseFov);
     if (warpTick.swapNow) { this.installSystem(warpTick.snapshot.targetGx, warpTick.snapshot.targetGy, warpTick.snapshot.targetGz, false); forceScreen = true; }
-    const w = warpTick.snapshot;
-    this.freeLook.update(dt, this.input.isStickActive() || w.phase !== 'idle');
+    const w = warpTick.snapshot, z = this.cockpit.getZoneState(), locked = this.cockpit.isFlightLocked(), wAct = w.phase !== 'idle';
+    if (z.busy) this.freeLook.setLookAngles(z.lookYaw, z.lookPitch);
+    this.freeLook.update(dt, !locked && (this.input.isStickActive() || wAct), z.zone === 'SEATED_PILOT' && !z.busy);
+    if (this.zoneUiCb && (z.zone !== this.lastZ || z.busy !== this.lastZB || z.viewMode !== this.lastZV || wAct !== this.lastZW)) {
+      this.lastZ = z.zone; this.lastZB = z.busy; this.lastZV = z.viewMode; this.lastZW = wAct; this.zoneUiCb(z.zone, z.busy, z.viewMode, wAct);
+    }
     updateRelativisticWarp(this.system, this.simTime, this.state, this.scratchWp, this.warpState);
     this.scratchQuat.set(this.state.quat.x, this.state.quat.y, this.state.quat.z, this.state.quat.w);
     this.scratchEuler.set(this.state.leadPitch, this.state.leadYaw, 0, 'YXZ'); this.scratchLeadQuat.setFromEuler(this.scratchEuler);

@@ -29,8 +29,8 @@ const DURATIONS: Record<ZoneTransition, number> = {
 const EYE_REST_X = 0.0;
 const EYE_REST_Y = 0.14;
 const EYE_REST_Z = -2.0;
-const RECLINER_YAW = -0.296;
-const RECLINER_PITCH = -0.174;
+const RECLINER_YAW = Math.atan2(-0.58, -1.9);
+const RECLINER_PITCH = Math.asin(-0.35 / Math.hypot(0.58, 0.35, 1.9));
 
 // C1 cubic Hermite interpolation with explicit endpoint tangents.
 function hermite(p0: number, m0: number, p1: number, m1: number, t: number): number {
@@ -85,7 +85,8 @@ export class ZoneChoreography {
     s.flightLocked = zone !== 'SEATED_PILOT';
     s.viewMode = zone === 'SEATED_PILOT' ? '1p' : (viewOverride ?? this.preferredView);
     s.eyeX = EYE_REST_X; s.eyeY = EYE_REST_Y; s.eyeZ = EYE_REST_Z;
-    s.lookYaw = 0; s.lookPitch = 0;
+    s.lookYaw = zone === 'CHARGING_RECLINER' ? RECLINER_YAW : 0;
+    s.lookPitch = zone === 'CHARGING_RECLINER' ? RECLINER_PITCH : 0;
   }
 
   requestZone(target: ShipZone): boolean {
@@ -169,8 +170,8 @@ export class ZoneChoreography {
       s.eyeX = EYE_REST_X;
       s.eyeY = EYE_REST_Y - (egress ? 0.56 : 0.52) * dive;
       s.eyeZ = EYE_REST_Z + (egress ? 1.55 : 1.48) * dive;
-      s.lookYaw = 0;
-      s.lookPitch = (egress ? -0.35 : -0.32) * dive;
+      s.lookYaw = egress ? hermite(RECLINER_YAW, 0, 0, 0, p) : hermite(0, 0, RECLINER_YAW, 0, p);
+      s.lookPitch = (egress ? hermite(RECLINER_PITCH, 0, 0, 0, p) : hermite(0, 0, RECLINER_PITCH, 0, p)) - (egress ? 0.65 : 0.60) * dive;
     }
 
     if (p >= 1) {

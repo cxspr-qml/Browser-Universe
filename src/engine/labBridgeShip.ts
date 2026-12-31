@@ -29,7 +29,7 @@ export const CHARGING_VIEW_YAW = Math.atan2(-CHARGING_TARGET_X, -CHARGING_TARGET
 export const CHARGING_VIEW_PITCH = Math.asin(
   Math.max(-1, Math.min(1, CHARGING_TARGET_Y / CHARGING_LEN)),
 );
-export const CHARGING_1P_PITCH = -0.58;
+export const CHARGING_1P_PITCH = -0.22;
 
 export function registerLabShipHooks(host: LabEngineHost, hooks: LabShipHooks | null): void {
   if (hooks) shipHooksMap.set(host, hooks);

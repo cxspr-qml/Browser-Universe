@@ -127,9 +127,9 @@ export function createHumanoidRig(skyCube: THREE.CubeTexture | null): HumanoidRi
     const t = Math.max(0, Math.min(0.99, throttle));
     const breath = Math.sin(elapsed * 1.4) * 0.0025;
     // Console wing: con=(0,-0.04,-3.05), rx=-0.65, scale=0.55.
-    // Throttle grip sweeps (-0.3355, -0.078..+0.036, -2.891..-2.978); stick rests at (+0.3355, -0.020, -2.924).
-    placeArm(WRIST_L, -0.335, -0.035 + t * 0.114 + breath, -2.845 - t * 0.087, 1.38 - t * 0.20, -0.22, -0.06, 1.58, 0.22 + t * 0.14, 0);
-    placeArm(WRIST_R, 0.335 + sx * 0.030, 0.025 - sy * 0.026 + breath, -2.875 + sy * 0.022, 1.32 + sy * 0.16, 0.22 - sx * 0.18, 0.08 - sx * 0.16, 1.58, 0.28, 4);
+    // Rx ~2.32–2.38 drops elbows down/back below frame while angling dorsal armor and fingers forward-up onto the grips.
+    placeArm(WRIST_L, -0.335, -0.056 + t * 0.114 + breath, -2.86 - t * 0.087, 2.38 - t * 0.14, -0.18, -0.08, 1.52, 0.30 + t * 0.12, 0);
+    placeArm(WRIST_R, 0.335 + sx * 0.030, 0.002 - sy * 0.026 + breath, -2.89 + sy * 0.022, 2.32 + sy * 0.14, 0.18 - sx * 0.16, 0.08 - sx * 0.14, 1.52, 0.36, 4);
   };
 
   const syncFullCharging = (elapsed: number): void => {
@@ -160,9 +160,9 @@ export function createHumanoidRig(skyCube: THREE.CubeTexture | null): HumanoidRi
 
   const syncFullEva = (elapsed: number): void => {
     const floatY = Math.sin(elapsed * 0.9) * 0.032;
-    fullOpaqueMesh.position.set(0.24, -0.08 + floatY, -4.15);
-    fullOpaqueMesh.rotation.set(0.18 + Math.sin(elapsed * 0.6) * 0.04, 0.52 + Math.sin(elapsed * 0.35) * 0.12, Math.sin(elapsed * 0.55) * 0.07);
-    fullOpaqueMesh.scale.setScalar(1.0);
+    fullOpaqueMesh.position.set(0.40, 0.42 + floatY, -3.70);
+    fullOpaqueMesh.rotation.set(0.16 + Math.sin(elapsed * 0.6) * 0.04, -0.58 + Math.sin(elapsed * 0.35) * 0.10, 0.06 + Math.sin(elapsed * 0.55) * 0.05);
+    fullOpaqueMesh.scale.setScalar(0.96);
     glassShellMesh.position.copy(fullOpaqueMesh.position);
     glassShellMesh.rotation.copy(fullOpaqueMesh.rotation);
     glassShellMesh.scale.copy(fullOpaqueMesh.scale);
@@ -180,18 +180,18 @@ export function createHumanoidRig(skyCube: THREE.CubeTexture | null): HumanoidRi
 
     fullOpaqueMesh.updateMatrix();
     _tetherEnd.copy(CANISTER_PORT_LOCAL).applyMatrix4(fullMats[0]).applyMatrix4(fullOpaqueMesh.matrix);
-    tether.update(HATCH_ANCHOR, _tetherEnd, 0.24, elapsed, true);
+    tether.update(HATCH_ANCHOR, _tetherEnd, 0.14, elapsed, true);
   };
 
   const syncDownward1P = (elapsed: number, pitchOffset: number, legZ: number, handY: number): void => {
-    const sway = Math.sin(elapsed * 1.1) * 0.008;
+    const sway = Math.sin(elapsed * 1.1) * 0.006;
     handsMesh.position.set(0, 0, 0); handsMesh.rotation.set(0, 0, 0);
-    placeArm(WRIST_L, -0.22, handY + sway, -2.18, 1.05 + pitchOffset, -0.12, -0.10, 1.35, 0.20, 0);
-    placeArm(WRIST_R, 0.22, handY + sway, -2.18, 1.05 + pitchOffset, 0.12, 0.10, 1.35, 0.20, 4);
-    // Euler 'XYZ' applies Ry(PI) then Rx(+1.38): hips -> +Z (pilot), boots -> -Z (ahead), knees/toes -> +Y (up).
-    legsMesh.position.set(0, -0.28 + sway * 0.5, legZ);
-    legsMesh.rotation.set(1.38 - pitchOffset * 0.35, Math.PI, 0);
-    legsMesh.scale.setScalar(1.38);
+    placeArm(WRIST_L, -0.26, handY + 0.02 + sway, -2.36, 2.28 + pitchOffset * 0.4, -0.16, -0.10, 1.32, 0.24, 0);
+    placeArm(WRIST_R, 0.26, handY + 0.02 + sway, -2.36, 2.28 + pitchOffset * 0.4, 0.16, 0.10, 1.32, 0.24, 4);
+    // Euler 'XYZ' applies Ry(PI) then Rx(+1.46): hips -> +Z (pilot), boots -> -Z (ahead), knees/toes -> +Y (up).
+    legsMesh.position.set(0, -0.09 + sway * 0.4, legZ - 0.18);
+    legsMesh.rotation.set(1.46 - pitchOffset * 0.25, Math.PI, 0);
+    legsMesh.scale.setScalar(1.28);
     for (let i = 0; i < 6; i++) legsMats[i].identity();
   };
 
